@@ -283,6 +283,75 @@ function errorCode(err) {
   return (hi + '-' + lo).toUpperCase();
 }
 
+// ---- V2 packed temperatures (H2/X2-class firmware, community-reported) ----
+// Legacy flat keys always win. Only when a legacy temp is absent do we unpack
+// device.extruder.info[].temp / device.bed.info.temp, where the current temp
+// is the low word and the target the high word. Active-extruder selection
+// never guesses: an entry the report marks active wins; a single entry is
+// unambiguous; with several unmarked entries we fall back to legacy /
+// TEMP_NONE. Numeric data only; never throws, never drops the printer.
+function unpackPackedTemp(v) {
+  var n = m.num(v);
+  if (n === null || n < 0) return null;
+  var cur = n & 0xFFFF;
+  var tgt = (n >> 16) & 0xFFFF;
+  if (cur <= 0 && tgt <= 0) return null;
+  return { current: cur, target: tgt };
+}
+
+function extruderEntries(dev) {
+  var ex = dev && dev.extruder;
+  var info = ex && ex.info;
+  if (!info) return [];
+  if (Array.isArray(info)) return info;
+  if (typeof info === 'object') {
+    return Object.keys(info).map(function (k) { return info[k]; });
+  }
+  return [];
+}
+
+function isMarkedActive(e) {
+  return !!e && (e.active === true || e.is_active === true || e.selected === true ||
+    e.state === 'active' || e.status === 'active');
+}
+
+function pickExtruder(dev) {
+  var list = extruderEntries(dev).filter(function (e) { return e && typeof e === 'object'; });
+  if (!list.length) return null;
+  var i;
+  for (i = 0; i < list.length; i++) {
+    if (isMarkedActive(list[i])) return list[i];
+  }
+  if (list.length === 1) return list[0];
+  return null;
+}
+
+function v2TempFallback(p, r) {
+  try {
+    var dev = r.device;
+    if (!dev || typeof dev !== 'object') return;
+    if (p.nozzle === m.TEMP_NONE) {
+      var ex = pickExtruder(dev);
+      var nt = ex ? unpackPackedTemp(ex.temp) : null;
+      if (nt) {
+        p.nozzle = nt.current;
+        p.nozzleTarget = nt.target;
+      }
+    }
+    if (p.bed === m.TEMP_NONE) {
+      var bed = dev.bed || {};
+      var info = bed.info || bed;
+      var bt = unpackPackedTemp(info.temp);
+      if (bt) {
+        p.bed = bt.current;
+        p.bedTarget = bt.target;
+      }
+    }
+  } catch (e) {
+    // Tolerate missing/malformed device data: legacy values stand.
+  }
+}
+
 function lanPrinter(src, d) {
   var r = d.report || {};
   var p = m.printer({
@@ -314,6 +383,7 @@ function lanPrinter(src, d) {
   p.nozzleTarget = Math.round(m.num(r.nozzle_target_temper) || 0);
   p.bed = m.temp(r.bed_temper);
   p.bedTarget = Math.round(m.num(r.bed_target_temper) || 0);
+  v2TempFallback(p, r);
   if (p.state !== m.STATE.IDLE) {
     p.file = m.cleanFileName(r.subtask_name || r.gcode_file);
     var percent = m.num(r.mc_percent);
@@ -391,6 +461,7 @@ module.exports = {
   },
   _cloudPrinter: cloudPrinter,
   _lanPrinter: lanPrinter,
+  _v2TempFallback: v2TempFallback,
   _mergeCloudDevices: mergeCloudDevices,
   _applyCloudTasks: applyCloudTasks,
   _isActiveCloudTask: isActiveCloudTask

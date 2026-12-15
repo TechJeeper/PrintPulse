@@ -27,8 +27,8 @@ glance, and get a buzz when a print finishes or needs you.
 | Printer | How PrintPulse connects | What you need |
 | --- | --- | --- |
 | **Klipper** (Voron, RatRig, Ender with Klipper, …) | Moonraker API, the same one Mainsail and Fluidd use | The printer's address. API key only if Moonraker requires one |
-| **Prusa** (MK4/MK4S, MK3.9, XL, MINI+, CORE One, MK3S with PrusaLink) | PrusaLink on the local network | Address and the PrusaLink password from the printer |
-| **Bambu Lab**, cloud (X1, P1, A1, H2) | Your Bambu Lab account | Email and password (one-time sign-in) |
+| **Prusa** (MK4/MK4S, MK3.9, MK3.5, XL, MINI+, CORE One, MK3S with PrusaLink) | PrusaLink on the local network | Address and the PrusaLink password from the printer |
+| **Bambu Lab**, cloud (X1, P1, A1, H2, X2D) | Your Bambu Lab account | Email and password (one-time sign-in) |
 | **Bambu Lab**, LAN-only mode | `tools/bambu_bridge.py`, a small relay you run at home | Printer IP, serial number and LAN access code |
 
 Your phone talks to the printers, so Klipper, Prusa and the Bambu bridge must be reachable from
