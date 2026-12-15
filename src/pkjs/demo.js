@@ -54,6 +54,28 @@ function fetch(src, cb) {
     nozzle: 41, nozzleTarget: 0, bed: 38, bedTarget: 0, layer: 180, layerTotal: 180
   }));
 
+  // Demo-only entries for the gabbro (Round 2) layout: placeholder values in
+  // the demo shape, not claims about the real printers' temperatures.
+  var x2dLength = 95 * 60;
+  var x2d = progressBetween(now, x2dLength, 0.60, 0.64);
+  printers.push(m.printer({
+    name: 'X2D', kind: m.KIND.bambu, state: m.STATE.PRINTING,
+    file: 'benchy_dual_0.20mm', progress: m.permille(x2d),
+    timeLeft: Math.round(x2dLength * (1 - x2d)), elapsed: Math.round(x2dLength * x2d),
+    nozzle: wobble(now, 220, 1), nozzleTarget: 220, bed: 55, bedTarget: 55,
+    layer: Math.round(x2d * 240), layerTotal: 240
+  }));
+
+  var bearLength = 2 * 3600;
+  var bear = progressBetween(now, bearLength, 0.38, 0.44);
+  printers.push(m.printer({
+    name: 'Bear 3.5', kind: m.KIND.prusa, state: m.STATE.PRINTING,
+    file: 'spool_petg_orange', progress: m.permille(bear),
+    timeLeft: Math.round(bearLength * (1 - bear)), elapsed: Math.round(bearLength * bear),
+    nozzle: wobble(now, 250, 1), nozzleTarget: 250, bed: 85, bedTarget: 85,
+    layer: Math.round(bear * 180), layerTotal: 180
+  }));
+
   printers.forEach(function (p, i) {
     p.uid = m.hash(src.id + ':demo' + i);
   });
