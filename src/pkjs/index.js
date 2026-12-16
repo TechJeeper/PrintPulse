@@ -82,6 +82,8 @@ function toDict(p, index, count) {
     Message: m.clip(p.message, m.TEXT_MAX),
     Nozzle: p.nozzle,
     NozzleTarget: p.nozzleTarget,
+    Nozzle2: p.nozzle2,
+    Nozzle2Target: p.nozzle2Target,
     Bed: p.bed,
     BedTarget: p.bedTarget,
     Layer: p.layer,

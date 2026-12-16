@@ -47,6 +47,19 @@ void ui_draw_header(GContext *ctx, GRect r, const char *title, GColor title_colo
   graphics_context_set_fill_color(ctx, bg);
   graphics_fill_rect(ctx, r, 0, GCornerNone);
 
+#if defined(PBL_ROUND)
+  // Round: centred title only. The top chord is narrow, so fit the title to
+  // a centred 120 px box; no clock, chip, or phone/sync indicators up here.
+  // (Detail view draws the printer name inside the ring instead of calling
+  // this header; this branch serves the list header and empty states.)
+  (void)kind;
+  (void)show_clock;
+  draw_text_fit(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                GRect(r.origin.x + (r.size.w - 120) / 2, r.origin.y, 120, 24),
+                GTextAlignmentCenter, title_color);
+  return;
+#endif
+
   int right = r.origin.x + r.size.w - 8;
   if (show_clock) {
     char clock[12];
@@ -82,7 +95,13 @@ void ui_draw_header(GContext *ctx, GRect r, const char *title, GColor title_colo
 static void toast_update(Layer *layer, GContext *ctx) {
   const Theme *th = theme();
   GRect b = layer_get_bounds(layer);
+#if defined(PBL_ROUND)
+  // Round: centred ~148 px card, matching the bottom chord at y≈220–254.
+  // The layer frame stays full-width; only the card narrows.
+  GRect card = GRect((b.size.w - 148) / 2, 0, 148, b.size.h);
+#else
   GRect card = GRect(6, 0, b.size.w - 12, b.size.h);
+#endif
   graphics_context_set_fill_color(ctx, th->toast);
   graphics_fill_rect(ctx, card, 12, GCornersAll);
   graphics_context_set_fill_color(ctx, PBL_IF_COLOR_ELSE(s_toast_accent, th->toast_text));

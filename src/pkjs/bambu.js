@@ -283,6 +283,120 @@ function errorCode(err) {
   return (hi + '-' + lo).toUpperCase();
 }
 
+// ---- V2 packed temperatures: one device-unpacking path -------------------
+// Integration of the gabbro fallback, the X2D-only primary-nozzle
+// identifier, and the dual-nozzle unpacking. Legacy flat keys always win.
+// Only when a legacy temp is absent do we unpack device.extruder.info[]
+// .temp / device.bed.info.temp, where the current temp is the low word
+// and the target the high word. Packed layout and id split verified on
+// the X2D ONLY (live read-only captures, 16 Dec 2026, primary-nozzle
+// print: id 1 hot at 219-221/220 with hnow=1, id 0 cold at 42/25 with
+// hnow=0): id 1 is the primary/main nozzle, id 0 the deputy/aux nozzle.
+// hnow semantics are likewise X2D observations, not universal — do not
+// assume another model splits ids the same way. Single-nozzle printers
+// have no id split and are unaffected; Prusa/Klipper/cloud paths are
+// untouched (this runs in lanPrinter only). The gate is the V2 subtree
+// itself: no printer-model field reaches the phone side. Numeric data
+// only; never throws, never drops the printer.
+function unpackPackedTemp(v) {
+  var n = m.num(v);
+  if (n === null || n < 0) return null;
+  var cur = n & 0xFFFF;
+  var tgt = (n >> 16) & 0xFFFF;
+  if (cur <= 0 && tgt <= 0) return null;
+  return { current: cur, target: tgt };
+}
+
+function extruderEntries(dev) {
+  var ex = dev && dev.extruder;
+  var info = ex && ex.info;
+  if (!info) return [];
+  if (Array.isArray(info)) return info;
+  if (typeof info === 'object') {
+    return Object.keys(info).map(function (k) { return info[k]; });
+  }
+  return [];
+}
+
+function isMarkedActive(e) {
+  return !!e && (e.active === true || e.is_active === true || e.selected === true ||
+    e.state === 'active' || e.status === 'active');
+}
+
+// Primary-nozzle identification (X2D only, see header): the unique entry
+// with hnow === 1 wins (live-verified against the extruding nozzle);
+// then an entry the report marks active; then a single entry; then the
+// live-verified X2D primary id 1. Otherwise null — never guess.
+function x2dMainExtruder(device) {
+  var list = extruderEntries(device).filter(function (e) { return e && typeof e === 'object'; });
+  if (!list.length) return null;
+  var heated = list.filter(function (e) { return e.hnow === 1; });
+  if (heated.length === 1) return heated[0];
+  var i;
+  for (i = 0; i < list.length; i++) {
+    if (isMarkedActive(list[i])) return list[i];
+  }
+  if (list.length === 1) return list[0];
+  for (i = 0; i < list.length; i++) {
+    if (m.num(list[i].id) === 1) return list[i];
+  }
+  return null;
+}
+
+// Unpack one extruder entry by id (dual-nozzle deputy lookup). Returns
+// {current, target} or null when the entry or its temp is missing.
+// Callers must never guess which nozzle is active from the values.
+function unpackExtruder(info, id) {
+  var list = Array.isArray(info) ? info : extruderEntries({ extruder: { info: info } });
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i];
+    if (!e || m.num(e.id) !== id) continue;
+    var t = m.num(e.temp);
+    if (t === null) continue;
+    var packed = Math.round(t);
+    return { current: packed & 0xffff, target: (packed >> 16) & 0xffff };
+  }
+  return null;
+}
+
+function v2TempFallback(p, r) {
+  try {
+    var dev = r.device;
+    if (!dev || typeof dev !== 'object') return;
+    if (p.nozzle === m.TEMP_NONE) {
+      var ex = x2dMainExtruder(dev);
+      var nt = ex ? unpackPackedTemp(ex.temp) : null;
+      if (nt) {
+        p.nozzle = nt.current;
+        p.nozzleTarget = nt.target;
+      }
+    }
+    // Deputy nozzle (X2D only, id 0): no legacy field exists, so it
+    // always comes from device data — but only when at least two entries
+    // are present, so a single-entry report never duplicates the main
+    // nozzle into the second slot.
+    var entries = extruderEntries(dev);
+    if (entries.length >= 2) {
+      var dep = unpackExtruder(dev.extruder.info, 0);
+      if (dep) {
+        p.nozzle2 = dep.current;
+        p.nozzle2Target = dep.target;
+      }
+    }
+    if (p.bed === m.TEMP_NONE) {
+      var bed = dev.bed || {};
+      var info = bed.info || bed;
+      var bt = unpackPackedTemp(info.temp);
+      if (bt) {
+        p.bed = bt.current;
+        p.bedTarget = bt.target;
+      }
+    }
+  } catch (e) {
+    // Tolerate missing/malformed device data: legacy values stand.
+  }
+}
+
 function lanPrinter(src, d) {
   var r = d.report || {};
   var p = m.printer({
@@ -314,6 +428,7 @@ function lanPrinter(src, d) {
   p.nozzleTarget = Math.round(m.num(r.nozzle_target_temper) || 0);
   p.bed = m.temp(r.bed_temper);
   p.bedTarget = Math.round(m.num(r.bed_target_temper) || 0);
+  v2TempFallback(p, r);
   if (p.state !== m.STATE.IDLE) {
     p.file = m.cleanFileName(r.subtask_name || r.gcode_file);
     var percent = m.num(r.mc_percent);
@@ -391,6 +506,10 @@ module.exports = {
   },
   _cloudPrinter: cloudPrinter,
   _lanPrinter: lanPrinter,
+  _v2TempFallback: v2TempFallback,
+  _x2dMainExtruder: x2dMainExtruder,
+  _unpackPackedTemp: unpackPackedTemp,
+  _unpackExtruder: unpackExtruder,
   _mergeCloudDevices: mergeCloudDevices,
   _applyCloudTasks: applyCloudTasks,
   _isActiveCloudTask: isActiveCloudTask
