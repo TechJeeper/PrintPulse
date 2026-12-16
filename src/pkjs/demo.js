@@ -56,14 +56,16 @@ function fetch(src, cb) {
 
   // Demo-only entries for the gabbro (Round 2) layout: placeholder values in
   // the demo shape, not claims about the real printers' temperatures.
+  // The X2D entry also carries deputy-nozzle placeholders (215/215) so
+  // the dual-nozzle display can be exercised in the emulator.
   var x2dLength = 95 * 60;
   var x2d = progressBetween(now, x2dLength, 0.60, 0.64);
   printers.push(m.printer({
     name: 'X2D', kind: m.KIND.bambu, state: m.STATE.PRINTING,
     file: 'benchy_dual_0.20mm', progress: m.permille(x2d),
     timeLeft: Math.round(x2dLength * (1 - x2d)), elapsed: Math.round(x2dLength * x2d),
-    nozzle: wobble(now, 220, 1), nozzleTarget: 220, bed: 55, bedTarget: 55,
-    nozzle2: wobble(now, 215, 1), nozzle2Target: 215,
+    nozzle: wobble(now, 220, 1), nozzleTarget: 220,
+    nozzle2: wobble(now, 215, 1), nozzle2Target: 215, bed: 55, bedTarget: 55,
     layer: Math.round(x2d * 240), layerTotal: 240
   }));
 

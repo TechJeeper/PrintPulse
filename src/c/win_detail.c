@@ -476,6 +476,17 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   // backfill into the 3rd row — that row is reserved for the future
   // dual-nozzle row. States with no clock cell keep the existing cap
   // (3 rows, 2 with a secondary line).
+  // Dual-nozzle display rides in the nozzle cell's row, not the
+  // reserved row: build_cells() emits one wide dual cell in place of
+  // the single nozzle cell, so the column stays [dual, bed] with no
+  // duplicated nozzle temps and no extra row. The reserved 3rd row
+  // stays reserved. A below-state-line dual row was built and shot
+  // in the emulator (rd05 experiment) and rejected: the line itself
+  // fit (ink y=164-176, 8 px clear of the state label), but shifting
+  // the file/stats block down 25 px to make room put the 2nd stats
+  // row on the bottom ring track (layers ink to y=237, straddling
+  // the track band), and the 5 px state-label/file ink gap leaves
+  // no room to insert a 22 px line without that shift.
   if (clock_dropped && n > 2) {
     n = 2;
   }

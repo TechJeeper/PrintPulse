@@ -283,21 +283,21 @@ function errorCode(err) {
   return (hi + '-' + lo).toUpperCase();
 }
 
-// ---- V2 packed temperatures + X2D primary-nozzle identifier ------------
-// Legacy flat keys always win. Only when a legacy temp is absent do we unpack
-// device.extruder.info[].temp / device.bed.info.temp, where the current temp
-// is the low word and the target the high word. Packed layout and id split
-// verified on the X2D ONLY (live read-only captures, 16 Dec 2026,
-// primary-nozzle print: id 1 hot at 219-221/220 with hnow=1, id 0 cold at
-// 42/25 with hnow=0): id 1 is the primary/main nozzle, id 0 the deputy/aux
-// nozzle. hnow semantics are likewise X2D observations, not universal — do
-// not assume another model splits ids the same way. Single-nozzle printers
+// ---- V2 packed temperatures: one device-unpacking path -------------------
+// Integration of the gabbro fallback, the X2D-only primary-nozzle
+// identifier, and the dual-nozzle unpacking. Legacy flat keys always win.
+// Only when a legacy temp is absent do we unpack device.extruder.info[]
+// .temp / device.bed.info.temp, where the current temp is the low word
+// and the target the high word. Packed layout and id split verified on
+// the X2D ONLY (live read-only captures, 16 Dec 2026, primary-nozzle
+// print: id 1 hot at 219-221/220 with hnow=1, id 0 cold at 42/25 with
+// hnow=0): id 1 is the primary/main nozzle, id 0 the deputy/aux nozzle.
+// hnow semantics are likewise X2D observations, not universal — do not
+// assume another model splits ids the same way. Single-nozzle printers
 // have no id split and are unaffected; Prusa/Klipper/cloud paths are
 // untouched (this runs in lanPrinter only). The gate is the V2 subtree
-// itself: no printer-model field reaches the phone side. Primary-nozzle
-// identification never guesses: the unique hnow === 1 entry wins, then an
-// entry the report marks active, then a single entry, then id 1; otherwise
-// TEMP_NONE. Numeric data only; never throws, never drops the printer.
+// itself: no printer-model field reaches the phone side. Numeric data
+// only; never throws, never drops the printer.
 function unpackPackedTemp(v) {
   var n = m.num(v);
   if (n === null || n < 0) return null;
@@ -343,21 +343,13 @@ function x2dMainExtruder(device) {
   return null;
 }
 
-// V2 (H2/X2-series) packed extruder temperatures: device.extruder.info[]
-// entries carry one integer `temp` per nozzle, current temperature in the
-// low 16 bits and target in the high 16 bits. X2D ONLY (live read-only
-// captures, 16 Dec 2026, primary-nozzle print: id 1 hot at 219-221/220,
-// id 0 cold at 42/25): id 1 is the primary/main nozzle and id 0 is the
-// deputy/aux nozzle — the opposite of the community mapping that assumed
-// id 0 = main. Do not generalise the id split to other models. Returns
-// {current, target} for the requested id, or null when the entry or its
-// temp is missing — callers must never guess which nozzle is active from
-// the values. Values are shown exactly as reported; the idle nozzle's
-// sensor may flip-flop with the active nozzle's per community sources.
+// Unpack one extruder entry by id (dual-nozzle deputy lookup). Returns
+// {current, target} or null when the entry or its temp is missing.
+// Callers must never guess which nozzle is active from the values.
 function unpackExtruder(info, id) {
-  if (!info || typeof info.length !== 'number') return null;
-  for (var i = 0; i < info.length; i++) {
-    var e = info[i];
+  var list = Array.isArray(info) ? info : extruderEntries({ extruder: { info: info } });
+  for (var i = 0; i < list.length; i++) {
+    var e = list[i];
     if (!e || m.num(e.id) !== id) continue;
     var t = m.num(e.temp);
     if (t === null) continue;
@@ -379,6 +371,18 @@ function v2TempFallback(p, r) {
         p.nozzleTarget = nt.target;
       }
     }
+    // Deputy nozzle (X2D only, id 0): no legacy field exists, so it
+    // always comes from device data — but only when at least two entries
+    // are present, so a single-entry report never duplicates the main
+    // nozzle into the second slot.
+    var entries = extruderEntries(dev);
+    if (entries.length >= 2) {
+      var dep = unpackExtruder(dev.extruder.info, 0);
+      if (dep) {
+        p.nozzle2 = dep.current;
+        p.nozzle2Target = dep.target;
+      }
+    }
     if (p.bed === m.TEMP_NONE) {
       var bed = dev.bed || {};
       var info = bed.info || bed;
@@ -387,13 +391,6 @@ function v2TempFallback(p, r) {
         p.bed = bt.current;
         p.bedTarget = bt.target;
       }
-    }
-    // Deputy nozzle (X2D only, id 0): no legacy field exists, so it
-    // always comes from device data.
-    var dep = unpackExtruder(dev.extruder && dev.extruder.info, 0);
-    if (dep) {
-      p.nozzle2 = dep.current;
-      p.nozzle2Target = dep.target;
     }
   } catch (e) {
     // Tolerate missing/malformed device data: legacy values stand.
