@@ -48,6 +48,13 @@ typedef struct {
   int16_t progress;       // permille, -1 = unknown
   int16_t nozzle;         // degrees C, TEMP_NONE = unknown
   int16_t nozzle_target;
+  // Second nozzle (dual-nozzle Bambu LAN reports only, X2D-only per the
+  // 16 Dec 2026 live captures: id 1 = right/main in `nozzle`, id 0 = left/
+  // deputy in `nozzle2`). TEMP_NONE = printer has no second nozzle
+  // or none was reported. Keep in sync with Nozzle2/Nozzle2Target in
+  // package.json and src/pkjs/model.js.
+  int16_t nozzle2;        // degrees C, TEMP_NONE = unknown/absent
+  int16_t nozzle2_target;
   int16_t bed;
   int16_t bed_target;
   int16_t layer;          // -1 = unknown

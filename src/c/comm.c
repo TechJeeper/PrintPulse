@@ -54,6 +54,8 @@ static void handle_printer(DictionaryIterator *it) {
   p.progress = find_int(it, MESSAGE_KEY_Progress, -1);
   p.nozzle = find_int(it, MESSAGE_KEY_Nozzle, TEMP_NONE);
   p.nozzle_target = find_int(it, MESSAGE_KEY_NozzleTarget, 0);
+  p.nozzle2 = find_int(it, MESSAGE_KEY_Nozzle2, TEMP_NONE);
+  p.nozzle2_target = find_int(it, MESSAGE_KEY_Nozzle2Target, 0);
   p.bed = find_int(it, MESSAGE_KEY_Bed, TEMP_NONE);
   p.bed_target = find_int(it, MESSAGE_KEY_BedTarget, 0);
   p.layer = find_int(it, MESSAGE_KEY_Layer, -1);

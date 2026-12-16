@@ -343,6 +343,30 @@ function x2dMainExtruder(device) {
   return null;
 }
 
+// V2 (H2/X2-series) packed extruder temperatures: device.extruder.info[]
+// entries carry one integer `temp` per nozzle, current temperature in the
+// low 16 bits and target in the high 16 bits. X2D ONLY (live read-only
+// captures, 16 Dec 2026, primary-nozzle print: id 1 hot at 219-221/220,
+// id 0 cold at 42/25): id 1 is the primary/main nozzle and id 0 is the
+// deputy/aux nozzle — the opposite of the community mapping that assumed
+// id 0 = main. Do not generalise the id split to other models. Returns
+// {current, target} for the requested id, or null when the entry or its
+// temp is missing — callers must never guess which nozzle is active from
+// the values. Values are shown exactly as reported; the idle nozzle's
+// sensor may flip-flop with the active nozzle's per community sources.
+function unpackExtruder(info, id) {
+  if (!info || typeof info.length !== 'number') return null;
+  for (var i = 0; i < info.length; i++) {
+    var e = info[i];
+    if (!e || m.num(e.id) !== id) continue;
+    var t = m.num(e.temp);
+    if (t === null) continue;
+    var packed = Math.round(t);
+    return { current: packed & 0xffff, target: (packed >> 16) & 0xffff };
+  }
+  return null;
+}
+
 function v2TempFallback(p, r) {
   try {
     var dev = r.device;
@@ -363,6 +387,13 @@ function v2TempFallback(p, r) {
         p.bed = bt.current;
         p.bedTarget = bt.target;
       }
+    }
+    // Deputy nozzle (X2D only, id 0): no legacy field exists, so it
+    // always comes from device data.
+    var dep = unpackExtruder(dev.extruder && dev.extruder.info, 0);
+    if (dep) {
+      p.nozzle2 = dep.current;
+      p.nozzle2Target = dep.target;
     }
   } catch (e) {
     // Tolerate missing/malformed device data: legacy values stand.
@@ -481,6 +512,7 @@ module.exports = {
   _v2TempFallback: v2TempFallback,
   _x2dMainExtruder: x2dMainExtruder,
   _unpackPackedTemp: unpackPackedTemp,
+  _unpackExtruder: unpackExtruder,
   _mergeCloudDevices: mergeCloudDevices,
   _applyCloudTasks: applyCloudTasks,
   _isActiveCloudTask: isActiveCloudTask

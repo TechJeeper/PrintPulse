@@ -9,7 +9,8 @@
 
 typedef struct {
   IconId icon;
-  char text[20];
+  char text[32];  // dual-nozzle text ("230°/230° | 215°/215°") needs more than 20 bytes
+  bool wide;      // spans both grid columns (dual-nozzle cell only)
 } Cell;
 
 static Window *s_window;
@@ -96,18 +97,19 @@ static void fmt_eta(char *buf, size_t size, time_t eta) {
   }
 }
 
-static int add_cell(Cell *cells, int n, IconId icon, const char *text) {
+static int add_cell(Cell *cells, int n, IconId icon, const char *text, bool wide) {
   if (n >= MAX_CELLS) {
     return n;
   }
   cells[n].icon = icon;
+  cells[n].wide = wide;
   strncpy(cells[n].text, text, sizeof(cells[n].text) - 1);
   cells[n].text[sizeof(cells[n].text) - 1] = '\0';
   return n + 1;
 }
 
 static int build_cells(const Printer *p, Cell *cells, bool compact) {
-  char t[20];
+  char t[32];
   int n = 0;
   bool active = state_is_active(p->state);
   int32_t elapsed = printer_elapsed_now(p);
@@ -115,24 +117,36 @@ static int build_cells(const Printer *p, Cell *cells, bool compact) {
     int32_t left = printer_time_left_now(p);
     if (left >= 0) {
       fmt_duration(t, sizeof(t), left);
-      n = add_cell(cells, n, ICON_CLOCK, t);
+      n = add_cell(cells, n, ICON_CLOCK, t, false);
     }
     time_t eta = printer_eta(p);
     if (eta > 0) {
       fmt_eta(t, sizeof(t), eta);
-      n = add_cell(cells, n, ICON_FLAG, t);
+      n = add_cell(cells, n, ICON_FLAG, t, false);
     }
   } else if (elapsed > 0 && (p->state == PS_COMPLETE || p->state == PS_CANCELLED || p->state == PS_ERROR)) {
     fmt_duration(t, sizeof(t), elapsed);
-    n = add_cell(cells, n, ICON_HOURGLASS, t);
+    n = add_cell(cells, n, ICON_HOURGLASS, t, false);
   }
-  if (p->nozzle != TEMP_NONE) {
-    fmt_temp(t, sizeof(t), p->nozzle, p->nozzle_target, !compact);
-    n = add_cell(cells, n, ICON_NOZZLE, t);
+  // Dual-nozzle printers (second nozzle present) show both temperatures in
+  // one wide cell, main first: "230°/230° | 215°/215°". A main-nozzle
+  // TEMP_NONE still renders as "--" via fmt_temp, so a deputy-only report
+  // is not hidden. Single-nozzle printers are unchanged.
+  if (p->nozzle != TEMP_NONE || p->nozzle2 != TEMP_NONE) {
+    if (p->nozzle2 != TEMP_NONE) {
+      char t1[16], t2[16];
+      fmt_temp(t1, sizeof(t1), p->nozzle, p->nozzle_target, !compact);
+      fmt_temp(t2, sizeof(t2), p->nozzle2, p->nozzle2_target, !compact);
+      snprintf(t, sizeof(t), "%s | %s", t1, t2);
+      n = add_cell(cells, n, ICON_NOZZLE, t, true);
+    } else {
+      fmt_temp(t, sizeof(t), p->nozzle, p->nozzle_target, !compact);
+      n = add_cell(cells, n, ICON_NOZZLE, t, false);
+    }
   }
   if (p->bed != TEMP_NONE) {
     fmt_temp(t, sizeof(t), p->bed, p->bed_target, !compact);
-    n = add_cell(cells, n, ICON_BED, t);
+    n = add_cell(cells, n, ICON_BED, t, false);
   }
   if (p->layer >= 0) {
     if (p->layer_total > 0) {
@@ -140,11 +154,11 @@ static int build_cells(const Printer *p, Cell *cells, bool compact) {
     } else {
       snprintf(t, sizeof(t), "%d", p->layer);
     }
-    n = add_cell(cells, n, ICON_LAYERS, t);
+    n = add_cell(cells, n, ICON_LAYERS, t, false);
   }
   if (active && elapsed >= 0) {
     fmt_duration(t, sizeof(t), elapsed);
-    n = add_cell(cells, n, ICON_HOURGLASS, t);
+    n = add_cell(cells, n, ICON_HOURGLASS, t, false);
   }
   return n;
 }
@@ -339,17 +353,17 @@ static void canvas_update(Layer *layer, GContext *ctx) {
       time_t eta = printer_eta(p);
       if (eta > 0) {
         fmt_eta(gt, sizeof(gt), eta);
-        gn = add_cell(gap, gn, ICON_FLAG, gt);
+        gn = add_cell(gap, gn, ICON_FLAG, gt, false);
       }
     }
     if (p->layer >= 0 && p->layer_total > 0) {
       snprintf(gt, sizeof(gt), "%d/%d", p->layer, p->layer_total);
-      gn = add_cell(gap, gn, ICON_LAYERS, gt);
+      gn = add_cell(gap, gn, ICON_LAYERS, gt, false);
     }
     int32_t gelapsed = printer_elapsed_now(p);
     if (gelapsed > 0) {
       fmt_duration(gt, sizeof(gt), gelapsed);
-      gn = add_cell(gap, gn, ICON_HOURGLASS, gt);
+      gn = add_cell(gap, gn, ICON_HOURGLASS, gt, false);
     }
     // Bold + primary text colour: the regular/muted combination was hard
     // to read against the surface in both themes (see draw_stat_row note).
@@ -484,18 +498,38 @@ static void canvas_update(Layer *layer, GContext *ctx) {
     draw_stat_row(ctx, shown[i].icon, shown[i].text, font, cx, cy - 3, tw + 4, th->muted, th->text);
   }
 #else
+  // Stats grid, two columns; a wide (dual-nozzle) cell takes a whole row.
   int rows = (b.size.h - y - 2) / row_h;
-  if (n > rows * 2) {
-    n = rows * 2;
-  }
   int col_w = (b.size.w - 16) / 2;
-  for (int i = 0; i < n; i++) {
-    int cx = 8 + (i % 2) * col_w + 4;
-    int cy = y + (i / 2) * row_h;
+  int row = 0, col = 0;
+  for (int i = 0; i < n && row < rows; i++) {
+    if (cells[i].wide && col != 0) {
+      row++;
+      col = 0;
+      if (row >= rows) {
+        break;
+      }
+    }
+    int cx, text_w;
+    if (cells[i].wide) {
+      cx = 8 + 4;
+      text_w = b.size.w - 37;  // text ends at the same right margin as a normal cell
+    } else {
+      cx = 8 + col * col_w + 4;
+      text_w = col_w - ICON_SIZE - 8;
+    }
+    int cy = y + row * row_h;
     draw_icon(ctx, cells[i].icon, GPoint(cx, cy + (row_h - ICON_SIZE) / 2), th->muted);
     draw_text_fit(ctx, cells[i].text, font,
-                  GRect(cx + ICON_SIZE + 5, cy + (compact ? 0 : -3), col_w - ICON_SIZE - 8, 22),
+                  GRect(cx + ICON_SIZE + 5, cy + (compact ? 0 : -3), text_w, 22),
                   GTextAlignmentLeft, th->text);
+    if (cells[i].wide) {
+      row++;
+      col = 0;
+    } else if (++col == 2) {
+      col = 0;
+      row++;
+    }
   }
 #endif
 }

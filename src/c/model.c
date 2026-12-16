@@ -1,6 +1,6 @@
 #include "model.h"
 
-#define DATA_VERSION 1
+#define DATA_VERSION 2  // 2: Printer gained nozzle2/nozzle2_target; older cached records are discarded
 
 #define KEY_VERSION 1
 #define KEY_COUNT 2

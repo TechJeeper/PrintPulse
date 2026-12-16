@@ -54,7 +54,9 @@
       "VibeOnDone",
       "WakeOnDone",
       "Interval",
-      "Action"
+      "Action",
+      "Nozzle2",
+      "Nozzle2Target"
     ],
     "resources": {
       "media": [

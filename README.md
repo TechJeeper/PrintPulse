@@ -11,7 +11,8 @@ glance, and get a buzz when a print finishes or needs you.
 - **One list for every printer**: a card per printer with its state, time left and a progress bar.
   The header sums it all up ("2 printing", "1 needs you").
 - **Detail view**: a progress ring, file name, time left, ETA, nozzle/bed temperatures, layers and
-  elapsed time. Press Up/Down to flip between printers. Hold Select to pause, resume or stop a job
+  elapsed time. Dual-nozzle Bambu printers show both nozzle temperatures, as reported by the
+  printer. Press Up/Down to flip between printers. Hold Select to pause, resume or stop a job
   (pause and stop ask for confirmation). Bambu cloud is view-only for this — use the LAN bridge to
   control Bambu printers.
 - **Alerts**: the watch buzzes and shows a banner when a print finishes, fails, is cancelled, pauses or

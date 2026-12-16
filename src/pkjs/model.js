@@ -42,6 +42,8 @@ function printer(fields) {
     message: '',
     nozzle: TEMP_NONE,
     nozzleTarget: 0,
+    nozzle2: TEMP_NONE,     // second nozzle (dual-nozzle Bambu LAN only); TEMP_NONE = absent
+    nozzle2Target: 0,
     bed: TEMP_NONE,
     bedTarget: 0,
     layer: -1,
