@@ -43,6 +43,9 @@ KEEP = (
     "gcode_state", "mc_percent", "mc_remaining_time", "layer_num", "total_layer_num",
     "nozzle_temper", "nozzle_target_temper", "bed_temper", "bed_target_temper",
     "chamber_temper", "subtask_name", "gcode_file", "print_error", "stg_cur", "spd_lvl",
+    # V2 (H2/X2-class) packed temperatures live under "device"; the phone side
+    # unpacks them only as a fallback when the legacy flat keys are absent.
+    "device",
 )
 PUSHALL = json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}})
 
