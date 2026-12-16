@@ -96,7 +96,13 @@ static void status_detail(const Printer *p, char *buf, size_t size, bool narrow)
 
 static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
   const Theme *th = theme();
+#if defined(PBL_ROUND)
+  // Round: narrow every card to a centred 200 px column so no card text
+  // sits in a corner the circular framebuffer masks.
+  GRect card = GRect(30, 3, 200, b.size.h - 6);
+#else
   GRect card = GRect(6, 3, b.size.w - 12, b.size.h - 6);
+#endif
   graphics_context_set_fill_color(ctx, hl ? th->card_hl : th->card);
   graphics_fill_rect(ctx, card, 10, GCornersAll);
   GColor outline = hl ? th->focus : th->border;
@@ -168,7 +174,11 @@ static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
 
 static void draw_footer(GContext *ctx, GRect b, bool hl) {
   const Theme *th = theme();
+#if defined(PBL_ROUND)
+  GRect pill = GRect(30, 4, 200, b.size.h - 8);
+#else
   GRect pill = GRect(6, 4, b.size.w - 12, b.size.h - 8);
+#endif
   graphics_context_set_fill_color(ctx, hl ? th->card_hl : th->bg);
   graphics_fill_rect(ctx, pill, pill.size.h / 2, GCornersAll);
   if (hl) {
@@ -265,12 +275,21 @@ static void empty_update(Layer *layer, GContext *ctx) {
   draw_printer_art(ctx, GPoint(b.size.w / 2, art_y), th->muted, theme_state_color(PS_PRINTING, false));
 
   int y = art_y + 34;
+#if defined(PBL_ROUND)
+  draw_text_fit(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GRect(30, y, 200, 30),
+                GTextAlignmentCenter, th->text);
+  graphics_context_set_text_color(ctx, th->muted);
+  graphics_draw_text(ctx, body, fonts_get_system_font(compact ? FONT_KEY_GOTHIC_14 : FONT_KEY_GOTHIC_18),
+                     GRect(40, y + 28, 180, b.size.h - y - 28), GTextOverflowModeWordWrap,
+                     GTextAlignmentCenter, NULL);
+#else
   draw_text_fit(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GRect(8, y, b.size.w - 16, 30),
                 GTextAlignmentCenter, th->text);
   graphics_context_set_text_color(ctx, th->muted);
   graphics_draw_text(ctx, body, fonts_get_system_font(compact ? FONT_KEY_GOTHIC_14 : FONT_KEY_GOTHIC_18),
                      GRect(10, y + 28, b.size.w - 20, b.size.h - y - 28), GTextOverflowModeWordWrap,
                      GTextAlignmentCenter, NULL);
+#endif
 }
 
 // ---- window --------------------------------------------------------------

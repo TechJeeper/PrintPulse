@@ -1,4 +1,4 @@
-// Prusa printers via PrusaLink (MK4/MK4S, MK3.9, XL, MINI+, CORE One, MK3S with
+// Prusa printers via PrusaLink (MK4/MK4S, MK3.9, MK3.5, XL, MINI+, CORE One, MK3S with
 // PrusaLink). Uses the v1 API with digest auth, falling back to the older
 // OctoPrint-style endpoints and API keys.
 // https://github.com/prusa3d/Prusa-Link-Web/blob/master/spec/openapi.yaml
@@ -59,13 +59,22 @@ function denied(err) {
 
 function fileFor(src, jobId, cb) {
   var state = runtime[src.id] || (runtime[src.id] = {});
-  if (jobId === undefined || jobId === null) return cb('');
-  if (state.jobId === jobId) return cb(state.file);
+  if (jobId !== undefined && jobId !== null && state.jobId === jobId) return cb(state.file);
+  // When /api/v1/status carries no job id, fall back to /api/v1/job for
+  // the file name, mirroring the fallback the control path already uses
+  // to find the job id. Cache under the id the job endpoint reports, so
+  // a later status that does carry the id reuses the file without
+  // another fetch; with no id anywhere, nothing is cached.
   get(src, '/api/v1/job', function (err, job) {
     var file = !err && job && job.file ? (job.file.display_name || job.file.name || '') : '';
-    state.jobId = jobId;
-    state.file = m.cleanFileName(file);
-    cb(state.file);
+    var id = (jobId !== undefined && jobId !== null) ? jobId : (job && job.id);
+    if (id !== undefined && id !== null) {
+      state.jobId = id;
+      state.file = m.cleanFileName(file);
+      cb(state.file);
+    } else {
+      cb(m.cleanFileName(file));
+    }
   });
 }
 
@@ -83,7 +92,9 @@ function parseV1(src, st, file) {
     file: file
   });
   var progress = m.num(job.progress);
-  if (progress !== null) p.progress = m.permille(progress / 100);
+  // Same units guard as the legacy path below: percent (> 1) or a 0-1
+  // fraction, both normalised to a fraction before permille().
+  if (progress !== null) p.progress = m.permille(progress > 1 ? progress / 100 : progress);
   if (p.state === m.STATE.COMPLETE) p.progress = 1000;
   p.timeLeft = m.seconds(job.time_remaining);
   p.elapsed = m.seconds(job.time_printing);
