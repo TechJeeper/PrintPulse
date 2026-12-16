@@ -283,12 +283,20 @@ function errorCode(err) {
   return (hi + '-' + lo).toUpperCase();
 }
 
-// ---- V2 packed temperatures (H2/X2-class firmware, community-reported) ----
+// ---- V2 packed temperatures + X2D primary-nozzle identifier ------------
 // Legacy flat keys always win. Only when a legacy temp is absent do we unpack
 // device.extruder.info[].temp / device.bed.info.temp, where the current temp
-// is the low word and the target the high word. Active-extruder selection
-// never guesses: an entry the report marks active wins; a single entry is
-// unambiguous; with several unmarked entries we fall back to legacy /
+// is the low word and the target the high word. Packed layout and id split
+// verified on the X2D ONLY (live read-only captures, 16 Dec 2026,
+// primary-nozzle print: id 1 hot at 219-221/220 with hnow=1, id 0 cold at
+// 42/25 with hnow=0): id 1 is the primary/main nozzle, id 0 the deputy/aux
+// nozzle. hnow semantics are likewise X2D observations, not universal — do
+// not assume another model splits ids the same way. Single-nozzle printers
+// have no id split and are unaffected; Prusa/Klipper/cloud paths are
+// untouched (this runs in lanPrinter only). The gate is the V2 subtree
+// itself: no printer-model field reaches the phone side. Primary-nozzle
+// identification never guesses: the unique hnow === 1 entry wins, then an
+// entry the report marks active, then a single entry, then id 1; otherwise
 // TEMP_NONE. Numeric data only; never throws, never drops the printer.
 function unpackPackedTemp(v) {
   var n = m.num(v);
@@ -315,14 +323,23 @@ function isMarkedActive(e) {
     e.state === 'active' || e.status === 'active');
 }
 
-function pickExtruder(dev) {
-  var list = extruderEntries(dev).filter(function (e) { return e && typeof e === 'object'; });
+// Primary-nozzle identification (X2D only, see header): the unique entry
+// with hnow === 1 wins (live-verified against the extruding nozzle);
+// then an entry the report marks active; then a single entry; then the
+// live-verified X2D primary id 1. Otherwise null — never guess.
+function x2dMainExtruder(device) {
+  var list = extruderEntries(device).filter(function (e) { return e && typeof e === 'object'; });
   if (!list.length) return null;
+  var heated = list.filter(function (e) { return e.hnow === 1; });
+  if (heated.length === 1) return heated[0];
   var i;
   for (i = 0; i < list.length; i++) {
     if (isMarkedActive(list[i])) return list[i];
   }
   if (list.length === 1) return list[0];
+  for (i = 0; i < list.length; i++) {
+    if (m.num(list[i].id) === 1) return list[i];
+  }
   return null;
 }
 
@@ -331,7 +348,7 @@ function v2TempFallback(p, r) {
     var dev = r.device;
     if (!dev || typeof dev !== 'object') return;
     if (p.nozzle === m.TEMP_NONE) {
-      var ex = pickExtruder(dev);
+      var ex = x2dMainExtruder(dev);
       var nt = ex ? unpackPackedTemp(ex.temp) : null;
       if (nt) {
         p.nozzle = nt.current;
@@ -462,6 +479,8 @@ module.exports = {
   _cloudPrinter: cloudPrinter,
   _lanPrinter: lanPrinter,
   _v2TempFallback: v2TempFallback,
+  _x2dMainExtruder: x2dMainExtruder,
+  _unpackPackedTemp: unpackPackedTemp,
   _mergeCloudDevices: mergeCloudDevices,
   _applyCloudTasks: applyCloudTasks,
   _isActiveCloudTask: isActiveCloudTask

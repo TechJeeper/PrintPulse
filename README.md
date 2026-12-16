@@ -31,6 +31,8 @@ glance, and get a buzz when a print finishes or needs you.
 | **Bambu Lab**, cloud (X1, P1, A1, H2, X2D) | Your Bambu Lab account | Email and password (one-time sign-in) |
 | **Bambu Lab**, LAN-only mode | `tools/bambu_bridge.py`, a small relay you run at home | Printer IP, serial number and LAN access code |
 
+On the X2D only, the LAN bridge also forwards the `device` subtree so the phone can identify the primary nozzle (id 1) when legacy temperature fields are absent; other models are unaffected.
+
 Your phone talks to the printers, so Klipper, Prusa and the Bambu bridge must be reachable from
 your phone: same Wi-Fi, or over a VPN such as Tailscale. When a printer can't be reached, the last
 known status stays on screen marked "seen 14:02" for up to 12 hours.
