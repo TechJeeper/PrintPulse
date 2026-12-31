@@ -6,6 +6,7 @@ glance, and get a buzz when a print finishes or needs you.
 
 ![PrintPulse on Pebble Time 2](docs/screenshots.png)
 ![PrintPulse on Pebble Round 2, and its widgets on a watchface](docs/screenshots-round.png)
+![Camera pictures, shown with the demo printers](docs/screenshots-camera.png)
 
 ## What you get
 
@@ -20,6 +21,9 @@ glance, and get a buzz when a print finishes or needs you.
 - **Check back when a print is due** (optional): PrintPulse opens briefly at the expected finish time,
   checks the printer, and tells you if the print is done. Otherwise it closes again quietly.
 - **Launcher glance**: the app menu shows a live countdown, e.g. "Voron 2.4 · 1 hr 5 min left".
+- **Camera** (Pebble Time 2 and Round 2): press Select on a printer to see a picture from its camera, and
+  again for a new one. Works with Klipper webcams, and with Bambu Lab printers through the LAN bridge.
+  See [Cameras](#cameras).
 - **Widgets for your watchface**: any watchface that supports Pebble's complications can show your
   progress, time left and more. See [Widgets](#widgets).
 - **Touch**: on Pebble Time 2 and Round 2, tap a printer to open it, swipe up or down to flip between
@@ -126,7 +130,9 @@ buzzing, "check back when a print is due", and demo printers to try the app with
 | List | Select | Open the printer |
 | List | Hold Select, or the **Refresh** row | Refresh now |
 | Detail | Up / Down | Previous / next printer |
-| Detail | Select | Refresh now |
+| Detail | Select | Open the camera, or refresh now if the printer has none |
+| Camera | Select | Take a new picture |
+| Camera | Up / Down | Previous / next camera, if there are several |
 
 Colours: **blue** printing, **yellow** paused, **orange** needs attention, **green** done,
 **red** error, **grey** idle or offline. A phone icon with a slash in the header means the watch has
@@ -135,6 +141,25 @@ lost contact with your phone.
 Pebble apps can't run in the background, so printers are checked while PrintPulse is open, plus the
 optional check at the expected finish time. That check gives up after three tries with nothing new,
 so a slipping estimate won't keep waking your watch.
+
+## Cameras
+
+Printers with a camera show a small camera icon in the detail view. You get still pictures, not live
+video, and each one takes a few seconds to arrive. They are cropped to fit the screen and reduced to 16
+of the watch's 64 colours.
+
+- **Klipper**: nothing to set up. PrintPulse uses the webcams you added in Mainsail or Fluidd, including
+  their rotation and flips, as long as they offer JPEG snapshots.
+- **Bambu Lab P1 and A1**: start the [LAN bridge](#add-your-printers) with `--camera`.
+- **Bambu Lab X1, P2S and H2**: these send video, so also install [ffmpeg](https://ffmpeg.org) on the
+  computer that runs the bridge. On H2, turn on "LAN Mode Liveview" at the printer.
+- **Bambu Lab account (cloud) and Prusa**: not supported. Bambu's cloud only carries video, through its own private system.
+
+```bash
+python tools/bambu_bridge.py --camera --token something --printer "P1S,192.168.1.50,01P00C000000000,12345678"
+```
+
+Use `--token` together with `--camera`. Without it, anybody on your network can fetch the pictures.
 
 ## Widgets
 
@@ -183,13 +208,14 @@ src/c/            watch app (C)
   main.c          lifecycle, alerts, wake-ups, launcher glance
   model.*         printer records, persistence, state changes
   comm.*          AppMessage protocol
-  win_list.c      printer list; win_detail.c: detail view
+  win_list.c      printer list; win_detail.c: detail view; win_camera.c: camera pictures
   draw.* theme.* ui.*   drawing helpers, colours, header, toast
 src/pkjs/         phone side (JS)
   index.js        polling loop, message queue, settings page plumbing
   version.js      GitHub version check + dismiss state
   klipper.js prusa.js bambu.js demo.js   one module per printer type
   sources.js      reads every connection; shared by the app and the widget plugin
+  camera.js jpeg.js picture.js   fetch, decode and shrink camera pictures for the watch
   http.js md5.js  HTTP helper with digest auth (PrusaLink)
   store.js        settings and secrets in the phone's localStorage
 src/plugin/       widget plugin; edit main.js (wscript bundles it into plugin.js)

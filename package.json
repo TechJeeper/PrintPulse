@@ -19,7 +19,7 @@
     "usesPermissions": [
       {
         "name": "LocalNetwork",
-        "reason": "To read your Klipper and Prusa printers, or a Bambu LAN bridge",
+        "reason": "To read your Klipper and Prusa printers and cameras, or a Bambu LAN bridge",
         "required": false
       },
       {
@@ -101,7 +101,14 @@
       "VibeOnDone",
       "WakeOnDone",
       "Interval",
-      "Action"
+      "Action",
+      "Camera",
+      "Width",
+      "Height",
+      "Seq",
+      "Palette",
+      "Offset",
+      "Data"
     ],
     "resources": {
       "media": [

@@ -30,9 +30,12 @@ var STATE = {
 var STATE_LABEL = ['Waiting', 'Offline', 'Ready', 'Preparing', 'Printing', 'Paused',
   'Needs attention', 'Complete', 'Cancelled', 'Error'];
 
-var FLAG = { ESTIMATED: 1, STALE: 2 };
+var FLAG = { ESTIMATED: 1, STALE: 2, CAMERA: 4 };
 
-var CMD = { SYNC_BEGIN: 1, PRINTER: 2, SYNC_DONE: 3, SETTINGS: 4, REFRESH: 5, NOTICE: 6, ACTION: 7 };
+var CMD = {
+  SYNC_BEGIN: 1, PRINTER: 2, SYNC_DONE: 3, SETTINGS: 4, REFRESH: 5, NOTICE: 6, ACTION: 7,
+  CAMERA: 8, CAMERA_HEAD: 9, CAMERA_DATA: 10, CAMERA_ERROR: 11
+};
 var ACTION = { PAUSE: 1, RESUME: 2, STOP: 3 };
 
 var TEMP_NONE = -999;
@@ -312,6 +315,11 @@ function bodyText(body) {
   return typeof body === 'string' ? body : JSON.stringify(body);
 }
 
+// A failed binary request still answers with a short text or JSON explanation.
+function errorText(bytes) {
+  return bytes.length > 2000 ? '' : String.fromCharCode.apply(null, bytes);
+}
+
 function sendWithFetch(opts, authorization, cb) {
   var finished = false;
   var timer = m.after(opts.timeout || DEFAULT_TIMEOUT, function () {
@@ -362,12 +370,18 @@ function send(opts, authorization, cb) {
     if (xhr.status === 0) {
       cb(new Error("Can't connect"));
     } else {
-      cb(null, reply(xhr.status, xhr.responseText, function (name) { return xhr.getResponseHeader(name); }));
+      var bytes = opts.binary ? new Uint8Array(xhr.response || 0) : null;
+      var res = reply(xhr.status, bytes ? errorText(bytes) : xhr.responseText, function (name) {
+        return xhr.getResponseHeader(name);
+      });
+      res.bytes = bytes;
+      cb(null, res);
     }
   };
 
   try {
     xhr.open(opts.method || 'GET', opts.url, true);
+    if (opts.binary) xhr.responseType = 'arraybuffer';
     var headers = opts.headers || {};
     for (var name in headers) {
       if (headers.hasOwnProperty(name) && headers[name] !== undefined && headers[name] !== '') {
@@ -464,6 +478,19 @@ function getJson(opts, cb) {
   });
 }
 
+// cb(err, bytes) for pictures. The server's own { "error": ... } wins over "HTTP 502".
+function getBytes(opts, cb) {
+  opts.binary = true;
+  request(opts, function (err, res) {
+    if (err) return cb(err);
+    if (res.status >= 200 && res.status < 300) return cb(null, res.bytes);
+    var said = res.json();
+    var failure = httpError(res);
+    if (said && typeof said.error === 'string') failure.message = said.error;
+    cb(failure);
+  });
+}
+
 function httpError(res) {
   var e = new Error(res.status === 401 || res.status === 403 ? 'Access denied' : 'HTTP ' + res.status);
   e.status = res.status;
@@ -473,6 +500,7 @@ function httpError(res) {
 module.exports = {
   request: request,
   getJson: getJson,
+  getBytes: getBytes,
   httpError: httpError,
   _parseChallenge: parseChallenge,
   _digestHeader: digestHeader
@@ -648,7 +676,7 @@ var m = require('./model');
 
 var QUERY = '/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status&extruder&heater_bed';
 
-var runtime = {};  // source id -> { base, metaFile, meta }
+var runtime = {};  // source id -> { base, metaFile, meta, cameras }
 
 function headers(src) {
   return src.secrets && src.secrets.apiKey ? { 'X-Api-Key': src.secrets.apiKey } : {};
@@ -781,7 +809,53 @@ function parse(src, status, meta) {
   return p;
 }
 
-function fetch(src, cb) {
+// Webcams as set up in Mainsail or Fluidd. Looked up once per session.
+function withCameras(src, state, cb) {
+  if (state.cameras) return cb(state.cameras);
+  http.getJson({ url: state.base + '/server/webcams/list', headers: headers(src), timeout: 4000 }, function (err, data) {
+    var list = (data && data.result && data.result.webcams) || [];
+    var found = list.filter(function (w) {
+      return w && w.enabled !== false && snapshotUrl(state.base, w);
+    });
+    if (!err || err.status) state.cameras = found;  // no reply at all: ask again next time
+    cb(found);
+  });
+}
+
+function snapshotUrl(base, webcam) {
+  var url = webcam.snapshot_url || '';
+  if (!url && /action=stream/.test(webcam.stream_url || '')) url = webcam.stream_url.replace('action=stream', 'action=snapshot');
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) {
+    // "localhost" means the printer's own computer, not the phone.
+    var host = base.replace(/^[a-z]+:\/\//i, '').replace(/:\d+$/, '');
+    return url.replace(/^(https?:\/\/)(localhost|127\.0\.0\.1)(?=[:\/]|$)/i, function (_, scheme) { return scheme + host; });
+  }
+  // Paths belong to the web interface's server, not to Moonraker's own port.
+  return base.replace(/:7125$/, '') + (url.charAt(0) === '/' ? '' : '/') + url;
+}
+
+function camera(src, opts, cb) {
+  query(src, function (err, status, state) {
+    if (err) return cb(err);
+    withCameras(src, state, function (cameras) {
+      if (!cameras.length) return cb(new Error('No camera found'));
+      var index = Math.max(0, opts.index) % cameras.length;
+      var webcam = cameras[index];
+      http.getBytes({ url: snapshotUrl(state.base, webcam), timeout: 12000 }, function (shotErr, bytes) {
+        if (shotErr) return cb(shotErr.status ? new Error('Camera is not answering') : shotErr);
+        cb(null, {
+          bytes: bytes,
+          index: index,
+          count: cameras.length,
+          view: { rotation: m.num(webcam.rotation) || 0, flipX: webcam.flip_horizontal, flipY: webcam.flip_vertical }
+        });
+      });
+    });
+  });
+}
+
+function fetch(src, cb, ctx) {
   query(src, function (err, status, state) {
     if (err) return cb(err);
     var ps = status.print_stats || {};
@@ -789,7 +863,11 @@ function fetch(src, cb) {
     var go = function (meta) {
       var p = parse(src, status, meta);
       p.uid = m.hash(src.id);
-      cb(null, [p]);
+      if (ctx && ctx.readOnly) return cb(null, [p]);  // widgets have no camera view
+      withCameras(src, state, function (cameras) {
+        if (cameras.length) p.flags |= m.FLAG.CAMERA;
+        cb(null, [p]);
+      });
     };
     if (active) {
       withMetadata(src, state, ps.filename, go);
@@ -827,8 +905,10 @@ function control(src, opts, action, cb) {
 module.exports = {
   fetch: fetch,
   control: control,
+  camera: camera,
   minInterval: 0,
-  _parse: parse
+  _parse: parse,
+  _snapshotUrl: snapshotUrl
 };
 };
 modules['./prusa'] = function (module, exports, require) {
@@ -1322,6 +1402,7 @@ function lanPrinter(src, d) {
     stamp: m.num(d.updated) || 0
   });
   p.deviceId = d.id;
+  if (d.camera) p.flags |= m.FLAG.CAMERA;
   if (!d.online) {
     p.state = m.STATE.OFFLINE;
     p.message = d.error || 'Printer offline';
@@ -1402,6 +1483,21 @@ function controlBridge(src, deviceId, action, cb) {
   });
 }
 
+// Only the bridge can reach Bambu cameras: the printers don't offer pictures over
+// HTTP, and the cloud relays video through a private system.
+function camera(src, opts, cb) {
+  if (src.mode !== 'bridge') return cb(new Error('Camera needs the LAN bridge'));
+  var token = src.secrets && src.secrets.token;
+  http.getBytes({
+    url: m.baseUrl(src.host) + '/camera?id=' + encodeURIComponent(opts.deviceId || ''),
+    headers: token ? { 'X-Bridge-Token': token } : {},
+    timeout: 25000  // X1 and H2 cameras take a while to start their stream
+  }, function (err, bytes) {
+    if (err) return cb(err.status === 401 ? m.setupError('Bridge token is wrong') : err);
+    cb(null, { bytes: bytes, index: 0, count: 1, view: {} });
+  });
+}
+
 function control(src, opts, action, cb) {
   if (src.mode === 'bridge') {
     return controlBridge(src, opts && opts.deviceId, action, cb);
@@ -1415,6 +1511,7 @@ module.exports = {
     (src.mode === 'bridge' ? fetchBridge : fetchCloud)(src, cb, ctx);
   },
   control: control,
+  camera: camera,
   // Be gentle with Bambu's cloud; the local bridge can be polled freely.
   minInterval: function (src) {
     return src.mode === 'bridge' ? 0 : 60;
@@ -1485,6 +1582,7 @@ function fetch(src, cb) {
 
   printers.forEach(function (p, i) {
     p.uid = m.hash(src.id + ':demo' + i);
+    if (p.state !== m.STATE.IDLE) p.flags |= m.FLAG.CAMERA;
   });
   cb(null, printers);
 }
@@ -1537,7 +1635,7 @@ function active(cfg) {
 // Lets a driver persist things it learns (e.g. a Bambu access token).
 function contextFor(state, src) {
   if (state.readOnly) {
-    return { update: function () {}, setDevices: function () {} };
+    return { readOnly: true, update: function () {}, setDevices: function () {} };
   }
   return {
     update: function (patch) {

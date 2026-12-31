@@ -6,7 +6,7 @@ var m = require('./model');
 
 var QUERY = '/printer/objects/query?webhooks&print_stats&virtual_sdcard&display_status&extruder&heater_bed';
 
-var runtime = {};  // source id -> { base, metaFile, meta }
+var runtime = {};  // source id -> { base, metaFile, meta, cameras }
 
 function headers(src) {
   return src.secrets && src.secrets.apiKey ? { 'X-Api-Key': src.secrets.apiKey } : {};
@@ -139,7 +139,53 @@ function parse(src, status, meta) {
   return p;
 }
 
-function fetch(src, cb) {
+// Webcams as set up in Mainsail or Fluidd. Looked up once per session.
+function withCameras(src, state, cb) {
+  if (state.cameras) return cb(state.cameras);
+  http.getJson({ url: state.base + '/server/webcams/list', headers: headers(src), timeout: 4000 }, function (err, data) {
+    var list = (data && data.result && data.result.webcams) || [];
+    var found = list.filter(function (w) {
+      return w && w.enabled !== false && snapshotUrl(state.base, w);
+    });
+    if (!err || err.status) state.cameras = found;  // no reply at all: ask again next time
+    cb(found);
+  });
+}
+
+function snapshotUrl(base, webcam) {
+  var url = webcam.snapshot_url || '';
+  if (!url && /action=stream/.test(webcam.stream_url || '')) url = webcam.stream_url.replace('action=stream', 'action=snapshot');
+  if (!url) return '';
+  if (/^https?:\/\//i.test(url)) {
+    // "localhost" means the printer's own computer, not the phone.
+    var host = base.replace(/^[a-z]+:\/\//i, '').replace(/:\d+$/, '');
+    return url.replace(/^(https?:\/\/)(localhost|127\.0\.0\.1)(?=[:\/]|$)/i, function (_, scheme) { return scheme + host; });
+  }
+  // Paths belong to the web interface's server, not to Moonraker's own port.
+  return base.replace(/:7125$/, '') + (url.charAt(0) === '/' ? '' : '/') + url;
+}
+
+function camera(src, opts, cb) {
+  query(src, function (err, status, state) {
+    if (err) return cb(err);
+    withCameras(src, state, function (cameras) {
+      if (!cameras.length) return cb(new Error('No camera found'));
+      var index = Math.max(0, opts.index) % cameras.length;
+      var webcam = cameras[index];
+      http.getBytes({ url: snapshotUrl(state.base, webcam), timeout: 12000 }, function (shotErr, bytes) {
+        if (shotErr) return cb(shotErr.status ? new Error('Camera is not answering') : shotErr);
+        cb(null, {
+          bytes: bytes,
+          index: index,
+          count: cameras.length,
+          view: { rotation: m.num(webcam.rotation) || 0, flipX: webcam.flip_horizontal, flipY: webcam.flip_vertical }
+        });
+      });
+    });
+  });
+}
+
+function fetch(src, cb, ctx) {
   query(src, function (err, status, state) {
     if (err) return cb(err);
     var ps = status.print_stats || {};
@@ -147,7 +193,11 @@ function fetch(src, cb) {
     var go = function (meta) {
       var p = parse(src, status, meta);
       p.uid = m.hash(src.id);
-      cb(null, [p]);
+      if (ctx && ctx.readOnly) return cb(null, [p]);  // widgets have no camera view
+      withCameras(src, state, function (cameras) {
+        if (cameras.length) p.flags |= m.FLAG.CAMERA;
+        cb(null, [p]);
+      });
     };
     if (active) {
       withMetadata(src, state, ps.filename, go);
@@ -185,6 +235,8 @@ function control(src, opts, action, cb) {
 module.exports = {
   fetch: fetch,
   control: control,
+  camera: camera,
   minInterval: 0,
-  _parse: parse
+  _parse: parse,
+  _snapshotUrl: snapshotUrl
 };

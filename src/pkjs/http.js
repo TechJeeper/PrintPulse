@@ -42,6 +42,11 @@ function bodyText(body) {
   return typeof body === 'string' ? body : JSON.stringify(body);
 }
 
+// A failed binary request still answers with a short text or JSON explanation.
+function errorText(bytes) {
+  return bytes.length > 2000 ? '' : String.fromCharCode.apply(null, bytes);
+}
+
 function sendWithFetch(opts, authorization, cb) {
   var finished = false;
   var timer = m.after(opts.timeout || DEFAULT_TIMEOUT, function () {
@@ -92,12 +97,18 @@ function send(opts, authorization, cb) {
     if (xhr.status === 0) {
       cb(new Error("Can't connect"));
     } else {
-      cb(null, reply(xhr.status, xhr.responseText, function (name) { return xhr.getResponseHeader(name); }));
+      var bytes = opts.binary ? new Uint8Array(xhr.response || 0) : null;
+      var res = reply(xhr.status, bytes ? errorText(bytes) : xhr.responseText, function (name) {
+        return xhr.getResponseHeader(name);
+      });
+      res.bytes = bytes;
+      cb(null, res);
     }
   };
 
   try {
     xhr.open(opts.method || 'GET', opts.url, true);
+    if (opts.binary) xhr.responseType = 'arraybuffer';
     var headers = opts.headers || {};
     for (var name in headers) {
       if (headers.hasOwnProperty(name) && headers[name] !== undefined && headers[name] !== '') {
@@ -194,6 +205,19 @@ function getJson(opts, cb) {
   });
 }
 
+// cb(err, bytes) for pictures. The server's own { "error": ... } wins over "HTTP 502".
+function getBytes(opts, cb) {
+  opts.binary = true;
+  request(opts, function (err, res) {
+    if (err) return cb(err);
+    if (res.status >= 200 && res.status < 300) return cb(null, res.bytes);
+    var said = res.json();
+    var failure = httpError(res);
+    if (said && typeof said.error === 'string') failure.message = said.error;
+    cb(failure);
+  });
+}
+
 function httpError(res) {
   var e = new Error(res.status === 401 || res.status === 403 ? 'Access denied' : 'HTTP ' + res.status);
   e.status = res.status;
@@ -203,6 +227,7 @@ function httpError(res) {
 module.exports = {
   request: request,
   getJson: getJson,
+  getBytes: getBytes,
   httpError: httpError,
   _parseChallenge: parseChallenge,
   _digestHeader: digestHeader

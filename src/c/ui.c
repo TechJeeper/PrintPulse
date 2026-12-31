@@ -26,6 +26,9 @@ void ui_deinit(void) {
     layer_destroy(s_toast_layer);
     s_toast_layer = NULL;
   }
+#if defined(HAS_CAMERA)
+  camera_window_destroy();
+#endif
   detail_window_destroy();
   list_window_destroy();
 }
@@ -33,6 +36,9 @@ void ui_deinit(void) {
 void ui_refresh(void) {
   list_window_refresh();
   detail_window_refresh();
+#if defined(HAS_CAMERA)
+  camera_window_refresh();
+#endif
 }
 
 void ui_apply_theme(void) {

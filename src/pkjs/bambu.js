@@ -292,6 +292,7 @@ function lanPrinter(src, d) {
     stamp: m.num(d.updated) || 0
   });
   p.deviceId = d.id;
+  if (d.camera) p.flags |= m.FLAG.CAMERA;
   if (!d.online) {
     p.state = m.STATE.OFFLINE;
     p.message = d.error || 'Printer offline';
@@ -372,6 +373,21 @@ function controlBridge(src, deviceId, action, cb) {
   });
 }
 
+// Only the bridge can reach Bambu cameras: the printers don't offer pictures over
+// HTTP, and the cloud relays video through a private system.
+function camera(src, opts, cb) {
+  if (src.mode !== 'bridge') return cb(new Error('Camera needs the LAN bridge'));
+  var token = src.secrets && src.secrets.token;
+  http.getBytes({
+    url: m.baseUrl(src.host) + '/camera?id=' + encodeURIComponent(opts.deviceId || ''),
+    headers: token ? { 'X-Bridge-Token': token } : {},
+    timeout: 25000  // X1 and H2 cameras take a while to start their stream
+  }, function (err, bytes) {
+    if (err) return cb(err.status === 401 ? m.setupError('Bridge token is wrong') : err);
+    cb(null, { bytes: bytes, index: 0, count: 1, view: {} });
+  });
+}
+
 function control(src, opts, action, cb) {
   if (src.mode === 'bridge') {
     return controlBridge(src, opts && opts.deviceId, action, cb);
@@ -385,6 +401,7 @@ module.exports = {
     (src.mode === 'bridge' ? fetchBridge : fetchCloud)(src, cb, ctx);
   },
   control: control,
+  camera: camera,
   // Be gentle with Bambu's cloud; the local bridge can be polled freely.
   minInterval: function (src) {
     return src.mode === 'bridge' ? 0 : 60;

@@ -496,7 +496,7 @@ function editorHtml() {
   } else {
     h += '<label class="field"><span>Connect through</span><div class="seg full" id="mode"></div></label>';
     if (draft.mode === 'bridge') {
-      h += '<div class="callout info">For printers in LAN-only mode. Run <b>bambu_bridge.py</b> (in the PrintPulse download) on a computer that stays on, then enter its address here.</div>';
+      h += '<div class="callout info">For printers in LAN-only mode. Run <b>bambu_bridge.py</b> (in the PrintPulse download) on a computer that stays on, then enter its address here. Start it with <b>--camera</b> to see the printers\' cameras on Pebble Time 2 and Round 2.</div>';
       h += field('host', 'Bridge address', { placeholder: 'http://192.168.1.10:8787', inputmode: 'url' });
       h += field('token', 'Bridge token (optional)', { secret: true, hint: 'Only if you started the bridge with --token.' });
     } else {

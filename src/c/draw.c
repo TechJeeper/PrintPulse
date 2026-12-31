@@ -121,6 +121,12 @@ void draw_icon(GContext *ctx, IconId icon, GPoint o, GColor c) {
       graphics_draw_round_rect(ctx, GRect(o.x + 3, o.y, 7, 12), 1);
       graphics_draw_line(ctx, GPoint(o.x + 1, o.y + 11), GPoint(o.x + 11, o.y + 1));
       break;
+    case ICON_CAMERA:
+      graphics_fill_rect(ctx, GRect(o.x + 4, o.y + 1, 4, 3), 0, GCornerNone);
+      graphics_fill_rect(ctx, GRect(o.x, o.y + 3, 12, 8), 1, GCornersAll);
+      graphics_context_set_fill_color(ctx, theme()->surface);
+      graphics_fill_circle(ctx, GPoint(o.x + 6, o.y + 7), 2);
+      break;
     case ICON_REFRESH: {
       GRect r = GRect(o.x + 1, o.y + 1, 10, 10);
       graphics_draw_arc(ctx, r, GOvalScaleModeFitCircle, DEG_TO_TRIGANGLE(60), DEG_TO_TRIGANGLE(360));
@@ -167,6 +173,16 @@ void draw_state_glyph(GContext *ctx, uint8_t state, GPoint c, int s, GColor colo
       break;
   }
   graphics_context_set_stroke_width(ctx, 1);
+}
+
+void draw_camera_glyph(GContext *ctx, GPoint c, GColor color, GColor background) {
+  graphics_context_set_fill_color(ctx, color);
+  graphics_fill_rect(ctx, GRect(c.x - 9, c.y - 17, 18, 8), 2, GCornersTop);
+  graphics_fill_rect(ctx, GRect(c.x - 22, c.y - 11, 44, 28), 5, GCornersAll);
+  graphics_context_set_fill_color(ctx, background);
+  graphics_fill_circle(ctx, GPoint(c.x, c.y + 3), 9);
+  graphics_context_set_fill_color(ctx, color);
+  graphics_fill_circle(ctx, GPoint(c.x, c.y + 3), 5);
 }
 
 void draw_printer_art(GContext *ctx, GPoint c, GColor frame, GColor accent) {

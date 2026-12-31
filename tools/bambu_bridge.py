@@ -7,6 +7,7 @@ printer and serves their latest state as plain JSON for PrintPulse:
 
     GET /status   ->  {"printers": [{"id", "name", "online", "updated", "error", "report": {...}}]}
     POST /command ->  {"id": "<serial>", "command": "pause"|"resume"|"stop"}
+    GET /camera?id=<serial>  ->  a JPEG picture (only with --camera)
 
 Setup (any always-on computer on the same network: Raspberry Pi, NAS, PC):
 
@@ -20,11 +21,20 @@ Or list printers in a JSON file and pass --config printers.json:
     [{"name": "X1C", "host": "192.168.1.50", "serial": "01S00C...", "access_code": "12345678"}]
 
 Then in PrintPulse settings add Bambu Lab > LAN bridge > http://<this computer>:8787
+
+Add --camera to see the printers' cameras on the watch. P1 and A1 work as they are.
+X1, P2S and H2 send video, so they also need ffmpeg installed on this computer (and
+on H2, "LAN Mode Liveview" turned on at the printer). Use --token with it: without
+one, anybody on your network can fetch the pictures.
 """
 
 import argparse
 import json
+import shutil
+import socket
 import ssl
+import struct
+import subprocess
 import sys
 import threading
 import time
@@ -44,6 +54,10 @@ KEEP = (
     "nozzle_temper", "nozzle_target_temper", "bed_temper", "bed_target_temper",
     "chamber_temper", "subtask_name", "gcode_file", "print_error", "stg_cur", "spd_lvl",
 )
+JPEG_PORT = 6000       # P1, A1: a stream of JPEG pictures
+VIDEO_PORT = 322       # X1, P2S, H2: RTSP video
+PICTURE_MAX = 8 * 1024 * 1024
+PICTURE_REUSE = 2      # seconds; several watches asking at once share a picture
 PUSHALL = json.dumps({"pushing": {"sequence_id": "0", "command": "pushall"}})
 
 
@@ -59,6 +73,102 @@ def reason_value(reason):
     return getattr(reason, "value", reason)
 
 
+def printer_tls():
+    tls = ssl.create_default_context()
+    tls.check_hostname = False
+    tls.verify_mode = ssl.CERT_NONE  # printers use a self-signed certificate
+    return tls
+
+
+class CameraError(Exception):
+    """Shown on the watch, so keep it under 48 characters."""
+
+
+class Unreachable(CameraError):
+    pass
+
+
+class Camera:
+    """Takes one picture at a time. Protocols: github.com/Doridian/OpenBambuAPI, video.md"""
+
+    def __init__(self, host, access_code):
+        self.host = host
+        self.access_code = access_code
+        self.lock = threading.Lock()
+        self.taken = 0
+        self.last = b""
+        self.way = None  # what worked last time
+
+    def picture(self):
+        with self.lock:
+            if self.last and time.time() - self.taken < PICTURE_REUSE:
+                return self.last
+            ways = [self.way] if self.way else [self._from_jpeg_port, self._from_video]
+            for way in ways:
+                try:
+                    self.last = way()
+                except Unreachable:
+                    self.way = None
+                    continue  # this model doesn't have that kind of camera
+                self.way = way
+                self.taken = time.time()
+                return self.last
+            raise CameraError("Camera is off or unreachable")
+
+    def _connect(self, port):
+        try:
+            return socket.create_connection((self.host, port), timeout=4)
+        except OSError as e:
+            raise Unreachable(str(e))
+
+    def _from_jpeg_port(self):
+        raw = self._connect(JPEG_PORT)
+        try:
+            with printer_tls().wrap_socket(raw) as conn:
+                conn.settimeout(10)
+                conn.sendall(struct.pack("<IIII32s32s", 0x40, 0x3000, 0, 0, b"bblp", self.access_code.encode()))
+                size = struct.unpack("<I", self._read(conn, 16)[:4])[0]
+                if not 0 < size <= PICTURE_MAX:
+                    raise CameraError("Unexpected reply from camera")
+                picture = self._read(conn, size)
+        except (OSError, EOFError):  # includes TLS errors and timeouts
+            raise CameraError("Camera refused: check the access code")
+        finally:
+            raw.close()
+        if picture[:2] != b"\xff\xd8":
+            raise CameraError("Unexpected reply from camera")
+        return picture
+
+    @staticmethod
+    def _read(conn, count):
+        data = bytearray()
+        while len(data) < count:
+            chunk = conn.recv(min(65536, count - len(data)))
+            if not chunk:
+                raise EOFError
+            data += chunk
+        return bytes(data)
+
+    def _from_video(self):
+        self._connect(VIDEO_PORT).close()
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise CameraError("Install ffmpeg on the bridge computer")
+        # The access code is visible in this computer's process list while it runs.
+        url = "rtsps://bblp:%s@%s:%d/streaming/live/1" % (self.access_code, self.host, VIDEO_PORT)
+        command = [ffmpeg, "-nostdin", "-loglevel", "error", "-rtsp_transport", "tcp", "-i", url,
+                   "-frames:v", "1", "-vf", "scale=960:-2", "-f", "image2pipe", "-c:v", "mjpeg", "-q:v", "4", "pipe:1"]
+        try:
+            done = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        except subprocess.TimeoutExpired:
+            raise CameraError("Camera took too long")
+        except OSError:
+            raise CameraError("ffmpeg could not start")
+        if done.returncode != 0 or done.stdout[:2] != b"\xff\xd8":
+            raise CameraError("No picture: check code and Liveview")
+        return done.stdout
+
+
 class Printer:
     def __init__(self, name, host, serial, access_code):
         self.name = name
@@ -71,6 +181,7 @@ class Printer:
         self.error = "Connecting"
         self.lock = threading.Lock()
         self.client = None
+        self.camera = None
 
     def start(self):
         client_id = "printpulse-" + self.serial[-6:]
@@ -79,10 +190,7 @@ class Printer:
         except AttributeError:  # paho-mqtt 1.x
             client = mqtt.Client(client_id=client_id)
         client.username_pw_set("bblp", self.access_code)
-        tls = ssl.create_default_context()
-        tls.check_hostname = False
-        tls.verify_mode = ssl.CERT_NONE  # printers use a self-signed certificate
-        client.tls_set_context(tls)
+        client.tls_set_context(printer_tls())
         client.on_connect = self._on_connect
         client.on_disconnect = self._on_disconnect
         client.on_message = self._on_message
@@ -147,6 +255,7 @@ class Printer:
             "online": online,
             "updated": updated,
             "error": error,
+            "camera": self.camera is not None,
             "report": report,
         }
 
@@ -161,11 +270,31 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlparse(self.path)
-        if url.path not in ("/", "/status"):
+        if url.path not in ("/", "/status", "/camera"):
             return self._send(404, {"error": "not found"})
         if not self._authorized(url):
             return self._send(401, {"error": "bad token"})
+        if url.path == "/camera":
+            return self._send_picture(parse_qs(url.query).get("id", [""])[0])
         self._send(200, {"printers": [p.snapshot() for p in self.printers]})
+
+    def _send_picture(self, serial):
+        printer = next((p for p in self.printers if p.serial == serial), None)
+        if not printer:
+            return self._send(404, {"error": "Printer not on bridge"})
+        if not printer.camera:
+            return self._send(404, {"error": "Start the bridge with --camera"})
+        try:
+            picture = printer.camera.picture()
+        except CameraError as e:
+            return self._send(502, {"error": str(e)})
+        # No Access-Control-Allow-Origin here: websites have no business seeing this.
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(picture)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(picture)
 
     def do_POST(self):
         url = urlparse(self.path)
@@ -230,6 +359,7 @@ def main():
     parser.add_argument("--port", type=int, default=8787)
     parser.add_argument("--bind", default="0.0.0.0", help="address to listen on")
     parser.add_argument("--token", default="", help="require this token from PrintPulse")
+    parser.add_argument("--camera", action="store_true", help="let PrintPulse show the printers' cameras")
     args = parser.parse_args()
 
     printers = list(args.printer)
@@ -239,6 +369,8 @@ def main():
         parser.error("add at least one --printer or a --config file")
 
     for p in printers:
+        if args.camera:
+            p.camera = Camera(p.host, p.access_code)
         p.start()
 
     def refresh_loop():
@@ -254,6 +386,8 @@ def main():
     server = ThreadingHTTPServer((args.bind, args.port), Handler)
     names = ", ".join(p.name for p in printers)
     print("PrintPulse bridge for %s on http://%s:%d/status" % (names, args.bind, args.port))
+    if args.camera and not args.token:
+        print("Note: anybody on your network can see the cameras. Add --token to prevent that.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

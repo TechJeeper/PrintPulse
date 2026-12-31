@@ -18,9 +18,12 @@ var STATE = {
 var STATE_LABEL = ['Waiting', 'Offline', 'Ready', 'Preparing', 'Printing', 'Paused',
   'Needs attention', 'Complete', 'Cancelled', 'Error'];
 
-var FLAG = { ESTIMATED: 1, STALE: 2 };
+var FLAG = { ESTIMATED: 1, STALE: 2, CAMERA: 4 };
 
-var CMD = { SYNC_BEGIN: 1, PRINTER: 2, SYNC_DONE: 3, SETTINGS: 4, REFRESH: 5, NOTICE: 6, ACTION: 7 };
+var CMD = {
+  SYNC_BEGIN: 1, PRINTER: 2, SYNC_DONE: 3, SETTINGS: 4, REFRESH: 5, NOTICE: 6, ACTION: 7,
+  CAMERA: 8, CAMERA_HEAD: 9, CAMERA_DATA: 10, CAMERA_ERROR: 11
+};
 var ACTION = { PAUSE: 1, RESUME: 2, STOP: 3 };
 
 var TEMP_NONE = -999;

@@ -5,6 +5,7 @@ var keys = require('message_keys');
 var m = require('./model');
 var store = require('./store');
 var sources = require('./sources');
+var camera = require('./camera');
 var version = require('./version');
 var configPage = require('./config_page');
 
@@ -19,6 +20,9 @@ var acting = false;
 var queue = [];
 var sending = false;
 
+var CAMERA_CHUNK = 3800;  // fits the watch's inbox, see CAMERA_INBOX in src/c/comm.c
+var viewing = null;       // Seq of the camera request the watch is waiting for
+
 var ACTION_NAME = {};
 ACTION_NAME[m.ACTION.PAUSE] = 'pause';
 ACTION_NAME[m.ACTION.RESUME] = 'resume';
@@ -29,6 +33,13 @@ ACTION_NAME[m.ACTION.STOP] = 'stop';
 function send(dict, onFail) {
   queue.push({ dict: dict, tries: 0, onFail: onFail });
   pump();
+}
+
+// Drops camera messages still waiting; the one being sent can't be recalled.
+function dropPicture() {
+  queue = queue.filter(function (item, i) {
+    return (i === 0 && sending) || item.dict.Seq === undefined;
+  });
 }
 
 function pump() {
@@ -149,6 +160,38 @@ function handleAction(index, actionCode) {
   });
 }
 
+// The watch asks for one picture at a time and stops listening to older ones, so
+// a new request (or index -1, when it leaves the camera) cancels the last.
+function handleCamera(index, cameraIndex, width, height, seq) {
+  dropPicture();
+  viewing = index < 0 ? null : seq;
+  if (viewing === null) return;
+
+  function failed(message) {
+    send({ Cmd: m.CMD.CAMERA_ERROR, Seq: seq, Message: m.clip(message, m.TEXT_MAX) });
+  }
+  if (!live[index]) return failed('Printer gone');
+  camera.capture(state.cfg, live[index], cameraIndex, width, height, function (err, shot) {
+    if (viewing !== seq) return;
+    if (err) return failed(err.message || 'No picture');
+    var lost = function () {
+      if (viewing !== seq) return;
+      dropPicture();
+      failed('Connection lost');
+    };
+    send({
+      Cmd: m.CMD.CAMERA_HEAD, Seq: seq, Camera: shot.index, Count: shot.count,
+      Width: shot.width, Height: shot.height, Palette: shot.palette
+    }, lost);
+    for (var at = 0; at < shot.data.length; at += CAMERA_CHUNK) {
+      send({
+        Cmd: m.CMD.CAMERA_DATA, Seq: seq, Offset: at,
+        Data: Array.prototype.slice.call(shot.data.subarray(at, at + CAMERA_CHUNK))
+      }, lost);
+    }
+  });
+}
+
 function poll(opts) {
   opts = opts || {};
   if (polling) {
@@ -231,15 +274,19 @@ Pebble.addEventListener('ready', function () {
 
 Pebble.addEventListener('appmessage', function (e) {
   var payload = e.payload || {};
-  var cmd = payload.Cmd !== undefined ? payload.Cmd : payload[keys.Cmd];
-  if (cmd === m.CMD.REFRESH) {
-    poll({ manual: true });
-    return;
+  function value(name) {
+    return payload[name] !== undefined ? payload[name] : payload[keys[name]];
   }
-  if (cmd === m.CMD.ACTION) {
-    var index = payload.Index !== undefined ? payload.Index : payload[keys.Index];
-    var action = payload.Action !== undefined ? payload.Action : payload[keys.Action];
-    handleAction(index, action);
+  switch (value('Cmd')) {
+    case m.CMD.REFRESH:
+      poll({ manual: true });
+      break;
+    case m.CMD.ACTION:
+      handleAction(value('Index'), value('Action'));
+      break;
+    case m.CMD.CAMERA:
+      handleCamera(value('Index'), value('Camera'), value('Width'), value('Height'), value('Seq'));
+      break;
   }
 });
 

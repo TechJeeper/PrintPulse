@@ -4,6 +4,14 @@
 #include "theme.h"
 #include "ui.h"
 
+// Pictures come in pieces of CAMERA_CHUNK (src/pkjs/index.js) plus some keys.
+#if defined(HAS_CAMERA)
+#define CAMERA_INBOX 4096
+#define INBOX_SIZE CAMERA_INBOX
+#else
+#define INBOX_SIZE 640
+#endif
+
 static int32_t tuple_int(const Tuple *t) {
   if (t->type == TUPLE_INT) {
     switch (t->length) {
@@ -82,8 +90,32 @@ static void handle_notice(DictionaryIterator *it) {
   }
 }
 
+#if defined(HAS_CAMERA)
+static void handle_camera(DictionaryIterator *it, int cmd) {
+  int32_t seq = find_int(it, MESSAGE_KEY_Seq, 0);
+  if (cmd == CMD_CAMERA_HEAD) {
+    Tuple *palette = dict_find(it, MESSAGE_KEY_Palette);
+    if (palette && palette->length == 16) {
+      GSize size = GSize(find_int(it, MESSAGE_KEY_Width, 0), find_int(it, MESSAGE_KEY_Height, 0));
+      camera_on_head(seq, find_int(it, MESSAGE_KEY_Camera, 0), find_int(it, MESSAGE_KEY_Count, 1), size,
+                     palette->value->data);
+    }
+  } else if (cmd == CMD_CAMERA_DATA) {
+    Tuple *data = dict_find(it, MESSAGE_KEY_Data);
+    if (data) {
+      camera_on_data(seq, find_int(it, MESSAGE_KEY_Offset, 0), data->value->data, data->length);
+    }
+  } else {
+    static char text[48];
+    find_str(it, MESSAGE_KEY_Message, text, sizeof(text));
+    camera_on_error(seq, text);
+  }
+}
+#endif
+
 static void inbox_received(DictionaryIterator *it, void *context) {
-  switch (find_int(it, MESSAGE_KEY_Cmd, 0)) {
+  int cmd = find_int(it, MESSAGE_KEY_Cmd, 0);
+  switch (cmd) {
     case CMD_SYNC_BEGIN:
       app_on_sync_begin();
       break;
@@ -100,6 +132,13 @@ static void inbox_received(DictionaryIterator *it, void *context) {
     case CMD_NOTICE:
       handle_notice(it);
       break;
+#if defined(HAS_CAMERA)
+    case CMD_CAMERA_HEAD:
+    case CMD_CAMERA_DATA:
+    case CMD_CAMERA_ERROR:
+      handle_camera(it, cmd);
+      break;
+#endif
   }
 }
 
@@ -115,7 +154,7 @@ void comm_init(void) {
   app_message_register_inbox_received(inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_register_outbox_failed(outbox_failed);
-  app_message_open(640, 64);
+  app_message_open(INBOX_SIZE, 128);
 }
 
 void comm_request_refresh(void) {
@@ -126,6 +165,20 @@ void comm_request_refresh(void) {
   dict_write_int32(it, MESSAGE_KEY_Cmd, CMD_REFRESH);
   app_message_outbox_send();
   app_on_sync_begin();
+}
+
+bool comm_request_camera(int index, int camera, GSize size, int32_t seq) {
+  DictionaryIterator *it;
+  if (app_message_outbox_begin(&it) != APP_MSG_OK) {
+    return false;
+  }
+  dict_write_int32(it, MESSAGE_KEY_Cmd, CMD_CAMERA);
+  dict_write_int32(it, MESSAGE_KEY_Index, index);
+  dict_write_int32(it, MESSAGE_KEY_Camera, camera);
+  dict_write_int32(it, MESSAGE_KEY_Width, size.w);
+  dict_write_int32(it, MESSAGE_KEY_Height, size.h);
+  dict_write_int32(it, MESSAGE_KEY_Seq, seq);
+  return app_message_outbox_send() == APP_MSG_OK;
 }
 
 void comm_send_action(int index, int action) {

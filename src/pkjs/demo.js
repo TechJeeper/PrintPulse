@@ -56,6 +56,7 @@ function fetch(src, cb) {
 
   printers.forEach(function (p, i) {
     p.uid = m.hash(src.id + ':demo' + i);
+    if (p.state !== m.STATE.IDLE) p.flags |= m.FLAG.CAMERA;
   });
   cb(null, printers);
 }

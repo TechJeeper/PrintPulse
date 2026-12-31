@@ -17,6 +17,14 @@ static Layer *s_canvas;
 static int s_index;
 static ActionMenuLevel *s_action_root;
 
+static bool has_camera(const Printer *p) {
+#if defined(HAS_CAMERA)
+  return p && (p->flags & PF_CAMERA);
+#else
+  return false;
+#endif
+}
+
 static bool can_control(const Printer *p) {
   if (!p || (p->flags & PF_STALE)) {
     return false;
@@ -298,7 +306,12 @@ static void draw_round(GContext *ctx, GRect b, const Printer *p) {
     graphics_fill_circle(ctx, gpoint_from_polar(dots, GOvalScaleModeFitCircle, angle), i == s_index ? 3 : 2);
   }
 
-  draw_chip(ctx, GRect(cx - 9, 21, 18, 18), p->kind, false);
+  if (has_camera(p)) {  // Select opens it
+    draw_chip(ctx, GRect(cx - 20, 21, 18, 18), p->kind, false);
+    draw_icon(ctx, ICON_CAMERA, GPoint(cx + 5, 24), th->muted);
+  } else {
+    draw_chip(ctx, GRect(cx - 9, 21, 18, 18), p->kind, false);
+  }
   int half = round_half_width(d - 2 * edge, 43 - edge, 57 - edge);
   draw_text_fit(ctx, p->name, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(cx - half, 37, half * 2, 22),
                 GTextAlignmentCenter, th->text);
@@ -383,6 +396,9 @@ static void canvas_update(Layer *layer, GContext *ctx) {
   draw_ring(ctx, ring, t, ring_permille(p), accent, th->track);
   draw_readout(ctx, grect_center_point(&ring), d - 2 * t, p, accent, compact ? &READOUT_SMALL : &READOUT_MEDIUM);
   draw_page_dots(ctx, b, ring);
+  if (has_camera(p)) {  // next to Select, which opens it
+    draw_icon(ctx, ICON_CAMERA, GPoint(b.size.w - 30, ring.origin.y + ring.size.h / 2 - ICON_SIZE / 2), th->muted);
+  }
 
   static char secondary[MSG_LEN + 24];
   const char *primary = text_lines(p, secondary, sizeof(secondary));
@@ -436,6 +452,12 @@ static void down_click(ClickRecognizerRef recognizer, void *context) {
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
   app_note_user_activity();
+#if defined(HAS_CAMERA)
+  if (has_camera(model_get(s_index))) {
+    camera_window_push(s_index);
+    return;
+  }
+#endif
   comm_request_refresh();
 }
 

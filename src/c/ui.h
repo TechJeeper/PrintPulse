@@ -28,3 +28,10 @@ void list_window_destroy(void);
 void detail_window_push(int index);
 void detail_window_refresh(void);
 void detail_window_destroy(void);
+
+void camera_window_push(int index);
+void camera_window_refresh(void);
+void camera_window_destroy(void);
+void camera_on_head(int32_t seq, int camera, int count, GSize size, const uint8_t *palette);
+void camera_on_data(int32_t seq, int offset, const uint8_t *data, int length);
+void camera_on_error(int32_t seq, const char *message);

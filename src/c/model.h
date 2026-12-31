@@ -10,6 +10,12 @@
 #define MSG_LEN 48
 #define TEMP_NONE (-999)
 
+// Camera pictures need colour and tens of kilobytes of memory: Pebble Time 2 and
+// Round 2.
+#if defined(PBL_PLATFORM_EMERY) || defined(PBL_PLATFORM_GABBRO)
+#define HAS_CAMERA 1
+#endif
+
 // Keep in sync with KIND in src/pkjs/model.js
 typedef enum {
   KIND_KLIPPER = 0,
@@ -34,6 +40,7 @@ typedef enum {
 enum {
   PF_ESTIMATED = 1 << 0,  // progress/time are estimates (Bambu Cloud)
   PF_STALE = 1 << 1,      // printer unreachable; values are from `updated`
+  PF_CAMERA = 1 << 2,     // the phone can fetch pictures from its camera
 };
 
 typedef struct {

@@ -38,7 +38,7 @@ function active(cfg) {
 // Lets a driver persist things it learns (e.g. a Bambu access token).
 function contextFor(state, src) {
   if (state.readOnly) {
-    return { update: function () {}, setDevices: function () {} };
+    return { readOnly: true, update: function () {}, setDevices: function () {} };
   }
   return {
     update: function (patch) {
