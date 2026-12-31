@@ -222,7 +222,7 @@ static int fit_text(char *out, size_t size, const char *text, GFont font, int ma
 }
 
 void draw_text_fit(GContext *ctx, const char *text, GFont font, GRect box, GTextAlignment align, GColor color) {
-  char buf[64];
+  static char buf[64];
   fit_text(buf, sizeof(buf), text, font, box.size.w);
   graphics_context_set_text_color(ctx, color);
   graphics_draw_text(ctx, buf, font, box, GTextOverflowModeWordWrap, align, NULL);
@@ -232,11 +232,29 @@ int draw_text_run(GContext *ctx, const char *text, GFont font, GColor color, int
   if (max_w <= 0 || !text[0]) {
     return x;
   }
-  char buf[64];
+  static char buf[64];
   int w = fit_text(buf, sizeof(buf), text, font, max_w);
   graphics_context_set_text_color(ctx, color);
   graphics_draw_text(ctx, buf, font, GRect(x, y, max_w, 24), GTextOverflowModeWordWrap, GTextAlignmentLeft, NULL);
   return x + w;
+}
+
+int round_half_width(int d, int y0, int y1) {
+  int r = d / 2;
+  int above = r - y0, below = y1 - r;
+  int dy = above > below ? above : below;
+  if (dy <= 0) {
+    return r;
+  }
+  if (dy >= r) {
+    return 0;
+  }
+  int square = r * r - dy * dy;
+  int half = r;  // integer Newton square root
+  while (half * half > square) {
+    half = (half + square / half) / 2;
+  }
+  return half;
 }
 
 void fmt_duration(char *buf, size_t size, int32_t seconds) {

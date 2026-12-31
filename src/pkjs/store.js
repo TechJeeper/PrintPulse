@@ -4,6 +4,7 @@
 
 var CONFIG_KEY = 'printpulse.config';
 var STATUS_KEY = 'printpulse.status';
+var LASTGOOD_KEY = 'printpulse.lastgood';
 var SECRET_FIELDS = ['apiKey', 'password', 'token', 'code'];
 var TYPES = ['klipper', 'prusa', 'bambu'];
 var MAX_SOURCES = 8;
@@ -57,6 +58,15 @@ function loadStatus() {
 
 function saveStatus(status) {
   write(STATUS_KEY, status);
+}
+
+// Last successful reading per connection. The widget plugin shares it.
+function loadLastGood() {
+  return read(LASTGOOD_KEY) || {};
+}
+
+function saveLastGood(lastGood) {
+  write(LASTGOOD_KEY, lastGood);
 }
 
 function text(value, max) {
@@ -142,6 +152,8 @@ module.exports = {
   save: save,
   loadStatus: loadStatus,
   saveStatus: saveStatus,
+  loadLastGood: loadLastGood,
+  saveLastGood: saveLastGood,
   applyPage: applyPage,
   pageState: pageState
 };

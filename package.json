@@ -11,24 +11,71 @@
     "sdkVersion": "3",
     "manifestVersion": 2,
     "enableMultiJS": true,
-    "targetPlatforms": ["emery", "basalt", "diorite", "flint"],
+    "targetPlatforms": ["emery", "gabbro", "basalt", "diorite", "flint"],
     "watchapp": {
       "watchface": false
     },
     "capabilities": ["configurable"],
     "usesPermissions": [
-      "LocalNetwork",
+      {
+        "name": "LocalNetwork",
+        "reason": "To read your Klipper and Prusa printers, or a Bambu LAN bridge",
+        "required": false
+      },
       {
         "name": "Internet",
         "parameters": {
-          "domains": [
-            "api.bambulab.com",
-            "api.bambulab.cn",
-            "raw.githubusercontent.com"
-          ]
-        }
+          "domains": ["api.bambulab.com", "api.bambulab.cn"]
+        },
+        "reason": "To read printers on your Bambu Lab account",
+        "required": false
+      },
+      {
+        "name": "Internet",
+        "parameters": {
+          "domains": ["raw.githubusercontent.com"]
+        },
+        "reason": "To tell you when a new version is out",
+        "required": false
       }
     ],
+    "plugin": {
+      "description": "3D printer status from PrintPulse: state, progress, time left, finish time, temperatures and layer for the user's Klipper, Bambu Lab and Prusa printers.",
+      "script": "src/plugin/plugin.js",
+      "sources": [
+        {
+          "category": "printing",
+          "items": ["next_print"],
+          "properties": {
+            "progress": ["shortText", "longText", "numericValue"],
+            "time_left": ["shortText", "longText", "numericValue"],
+            "finish_time": ["shortText", "longText", "timestamp"],
+            "status": ["shortText", "longText"],
+            "name": ["shortText", "longText"],
+            "layer": ["shortText", "longText", "numericValue"],
+            "nozzle_temperature": ["shortText", "longText", "numericValue"],
+            "bed_temperature": ["shortText", "longText", "numericValue"]
+          },
+          "suggestedRefreshIntervalSec": 60
+        },
+        {
+          "category": "printing",
+          "items": ["printer"],
+          "properties": {
+            "progress": ["shortText", "longText", "numericValue"],
+            "time_left": ["shortText", "longText", "numericValue"],
+            "finish_time": ["shortText", "longText", "timestamp"],
+            "status": ["shortText", "longText"],
+            "name": ["shortText", "longText"],
+            "layer": ["shortText", "longText", "numericValue"],
+            "nozzle_temperature": ["shortText", "longText", "numericValue"],
+            "bed_temperature": ["shortText", "longText", "numericValue"]
+          },
+          "supportsMultiple": true,
+          "suggestedRefreshIntervalSec": 60
+        }
+      ]
+    },
     "messageKeys": [
       "Cmd",
       "Index",

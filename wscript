@@ -1,7 +1,9 @@
 #
-# PrintPulse build script (waf). Same as the SDK template, plus one step that
-# embeds config/index.html into the phone-side JS bundle so the settings page
-# works without any web hosting.
+# PrintPulse build script (waf). Same as the SDK template, plus two steps:
+#  - embed config/index.html into the phone-side JS bundle, so the settings page
+#    works without any web hosting
+#  - bundle the widget plugin into one file, since the SDK ships plugin scripts
+#    as they are, without resolving require()
 #
 import json
 import os.path
@@ -40,9 +42,39 @@ def embed_config_page(ctx):
         out.write(js, encoding='utf-8')
 
 
+# Everything src/plugin/main.js needs, directly or not.
+PLUGIN_MODULES = ('model', 'md5', 'http', 'store', 'klipper', 'prusa', 'bambu', 'demo', 'sources')
+
+
+def bundle_plugin(ctx):
+    # Committed like config_page.js, and for the same reason.
+    main = ctx.path.find_node('src/plugin/main.js')
+    if main is None:
+        return
+    parts = ['// Generated from src/plugin/main.js and src/pkjs by wscript. Do not edit.',
+             '(function () {', 'var modules = {};', 'var loaded = {};',
+             'function require(name) {',
+             '  if (!loaded[name]) {',
+             '    loaded[name] = { exports: {} };',
+             '    modules[name](loaded[name], loaded[name].exports, require);',
+             '  }',
+             '  return loaded[name].exports;',
+             '}']
+    for name in PLUGIN_MODULES + ('main',):
+        node = main if name == 'main' else ctx.path.find_node('src/pkjs/%s.js' % name)
+        text = node.read(encoding='utf-8').replace('\r\n', '\n').rstrip('\n')
+        parts += ["modules['./%s'] = function (module, exports, require) {" % name, text, '};']
+    parts += ["require('./main');", '})();', '']
+    js = '\n'.join(parts)
+    out = ctx.path.make_node('src/plugin/plugin.js')
+    if not os.path.exists(out.abspath()) or out.read(encoding='utf-8') != js:
+        out.write(js, encoding='utf-8')
+
+
 def build(ctx):
     ctx.load('pebble_sdk')
     embed_config_page(ctx)
+    bundle_plugin(ctx)
 
     build_worker = os.path.exists('worker_src')
     binaries = []

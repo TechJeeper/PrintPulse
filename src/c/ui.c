@@ -49,7 +49,7 @@ void ui_draw_header(GContext *ctx, GRect r, const char *title, GColor title_colo
 
   int right = r.origin.x + r.size.w - 8;
   if (show_clock) {
-    char clock[12];
+    static char clock[12];
     fmt_clock(clock, sizeof(clock), time(NULL));
     GFont clock_font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
     int clock_w = text_width(clock, clock_font);
@@ -77,6 +77,24 @@ void ui_draw_header(GContext *ctx, GRect r, const char *title, GColor title_colo
   }
   draw_text_fit(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(x, r.origin.y, right - x - 2, 24),
                 GTextAlignmentLeft, title_color);
+}
+
+void ui_draw_round_clock(GContext *ctx, int center_x, int y) {
+  const Theme *th = theme();
+  static char clock[12];
+  fmt_clock(clock, sizeof(clock), time(NULL));
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  int half = text_width(clock, font) / 2;
+  graphics_context_set_text_color(ctx, th->text);
+  graphics_draw_text(ctx, clock, font, GRect(center_x - 40, y, 80, 24), GTextOverflowModeWordWrap,
+                     GTextAlignmentCenter, NULL);
+  if (!app_is_connected()) {
+    draw_icon(ctx, ICON_PHONE_OFF, GPoint(center_x - half - ICON_SIZE - 5, y + 6),
+              PBL_IF_COLOR_ELSE(GColorFolly, th->text));
+  } else if (app_is_syncing()) {
+    graphics_context_set_fill_color(ctx, theme_state_color(PS_PRINTING, false));
+    graphics_fill_circle(ctx, GPoint(center_x + half + 8, y + 13), 3);
+  }
 }
 
 static void toast_update(Layer *layer, GContext *ctx) {
@@ -114,8 +132,16 @@ void ui_toast(const char *text, GColor accent) {
     s_toast_layer = layer_create(GRect(0, 0, b.size.w, TOAST_HEIGHT));
     layer_set_update_proc(s_toast_layer, toast_update);
   }
+  GRect frame = GRect(0, b.size.h - TOAST_HEIGHT - 6, b.size.w, TOAST_HEIGHT);
+#if defined(PBL_ROUND)
+  // Higher up, where the circle is still wide enough for a line of text.
+  frame.origin.y = b.size.h - TOAST_HEIGHT - ROUND_BAND;
+  int half = round_half_width(b.size.w, frame.origin.y, frame.origin.y + TOAST_HEIGHT);
+  frame.origin.x = b.size.w / 2 - half;
+  frame.size.w = half * 2;
+#endif
   layer_remove_from_parent(s_toast_layer);
-  layer_set_frame(s_toast_layer, GRect(0, b.size.h - TOAST_HEIGHT - 6, b.size.w, TOAST_HEIGHT));
+  layer_set_frame(s_toast_layer, frame);
   layer_add_child(root, s_toast_layer);
   layer_set_hidden(s_toast_layer, false);
   layer_mark_dirty(s_toast_layer);

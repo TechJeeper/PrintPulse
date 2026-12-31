@@ -1,10 +1,11 @@
 # PrintPulse
 
-Keep an eye on all your 3D printers from a Pebble Time 2. Add Klipper, Bambu Lab and
+Keep an eye on all your 3D printers from a Pebble Time 2 or Pebble Round 2. Add Klipper, Bambu Lab and
 Prusa printers from your phone, then see progress, time left, temperatures and layers at a
 glance, and get a buzz when a print finishes or needs you.
 
 ![PrintPulse on Pebble Time 2](docs/screenshots.png)
+![PrintPulse on Pebble Round 2, and its widgets on a watchface](docs/screenshots-round.png)
 
 ## What you get
 
@@ -19,6 +20,10 @@ glance, and get a buzz when a print finishes or needs you.
 - **Check back when a print is due** (optional): PrintPulse opens briefly at the expected finish time,
   checks the printer, and tells you if the print is done. Otherwise it closes again quietly.
 - **Launcher glance**: the app menu shows a live countdown, e.g. "Voron 2.4 · 1 hr 5 min left".
+- **Widgets for your watchface**: any watchface that supports Pebble's complications can show your
+  progress, time left and more. See [Widgets](#widgets).
+- **Touch**: on Pebble Time 2 and Round 2, tap a printer to open it, swipe up or down to flip between
+  printers and swipe right to go back. Everything works with the buttons too.
 - **Dark and light themes**. It also runs on Pebble 2 / 2 Duo and Pebble Time (B&W and 144 px
   screens): ![other watches](docs/screenshots-other-watches.png)
 
@@ -51,6 +56,9 @@ The first run builds the container image and downloads the SDK, which takes a fe
 it means agreeing to them.
 
 On **macOS/Linux**, [install the SDK](https://developer.repebble.com/sdk) and run `pebble build`.
+
+PrintPulse needs SDK 4.44 or later. If you built it before, update once with `./build.ps1 -Shell` and
+`pebble sdk install latest`.
 
 ### 2. Put it on your watch
 
@@ -128,6 +136,27 @@ Pebble apps can't run in the background, so printers are checked while PrintPuls
 optional check at the expected finish time. That check gives up after three tries with nothing new,
 so a slipping estimate won't keep waking your watch.
 
+## Widgets
+
+PrintPulse publishes printer status to other watchfaces and apps through Pebble's
+[plugins](https://developer.repebble.com/guides/plugins). It uses the printers you already added, so
+there is nothing else to set up. You need Pebble mobile app 2.0.0 or later and a watchface that shows
+complications, such as Pebble's "Complication Face (Plugin Demo)" from the app store.
+
+In the Pebble app, open **Settings → Plugins → Complications** and pick a reading:
+
+- **next_print** follows the print that matters most: one that needs you, then whichever finishes
+  soonest.
+- **printer** is one particular printer.
+
+Each offers `progress`, `time_left`, `finish_time`, `status`, `name`, `layer`, `nozzle_temperature` and
+`bed_temperature`. The Pebble app refreshes them about once a minute while the watchface is showing, and
+asks before letting PrintPulse reach your network. If a Bambu Lab account needs signing in, the widget
+shows "Alert": open PrintPulse's settings to do that.
+
+Watchface developers can read `printing/next_print` or `printing/printer` with
+`Pebble.subscribeToSource()`.
+
 ## Releases / version check
 
 Follow [`.deploysteps`](.deploysteps). Short version:
@@ -160,8 +189,10 @@ src/pkjs/         phone side (JS)
   index.js        polling loop, message queue, settings page plumbing
   version.js      GitHub version check + dismiss state
   klipper.js prusa.js bambu.js demo.js   one module per printer type
-  http.js md5.js  XHR wrapper with HTTP digest auth (PrusaLink)
+  sources.js      reads every connection; shared by the app and the widget plugin
+  http.js md5.js  HTTP helper with digest auth (PrusaLink)
   store.js        settings and secrets in the phone's localStorage
+src/plugin/       widget plugin; edit main.js (wscript bundles it into plugin.js)
 config/index.html settings page; wscript embeds it into the JS bundle at build time
 store/            appstore listing text + screenshots for `pebble publish`
 version.json      latest published version (checked by installed apps)
@@ -181,6 +212,6 @@ pebble emu-button --emulator emery --vnc click down
 
 The emulator shows demo printers until you configure it.
 
-Note for contributors: don't use `GTextOverflowModeTrailingEllipsis` or `GTextOverflowModeFill`.
-Truncating text with them can hang the current PebbleOS firmware (reproduced on the flint emulator).
-Use `draw_text_fit()` / `draw_text_run()` from `draw.h`, which shorten text themselves.
+Note for contributors: watch the stack. Pebble apps only get a couple of kilobytes, and drawing text
+inside the list already goes about 1 KB deep before the firmware adds its own share. Overflowing it
+crashed the app on Pebble 2 Duo, so keep buffers in drawing code `static`.

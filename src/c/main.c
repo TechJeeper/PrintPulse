@@ -275,6 +275,11 @@ static void init(void) {
     persist_write_int(KEY_WAKE_STREAK, 0);
   }
 
+#if defined(PBL_TOUCH)
+  // Pebble Time 2 and Round 2: taps and swipes drive the list and detail view.
+  app_touch_navigation_enable(true);
+#endif
+
   list_window_push();
   comm_init();
   connection_service_subscribe((ConnectionHandlers){ .pebble_app_connection_handler = on_connection });

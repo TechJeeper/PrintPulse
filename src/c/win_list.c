@@ -10,8 +10,23 @@
 
 static Window *s_window;
 static Layer *s_header;
+#if defined(PBL_ROUND)
+static Layer *s_clock;
+#endif
 static MenuLayer *s_menu;
 static Layer *s_empty;
+
+// Round menus activate the centred row wherever they are tapped, if they react at
+// all, so taps are recognised here and open the card under the finger. Swipes
+// are still left to the system.
+#if defined(PBL_ROUND) && defined(PBL_TOUCH)
+#define OWN_TAPS 1
+#define TAP_MAX_MS 600
+#define TAP_MAX_MOVE 12
+static GPoint s_touch_start;
+static uint64_t s_touch_at;
+static bool s_maybe_tap;
+#endif
 
 // ---- text helpers --------------------------------------------------------
 
@@ -51,7 +66,7 @@ static void summary(char *buf, size_t size, GColor *color) {
 
 static void status_detail(const Printer *p, char *buf, size_t size, bool narrow) {
   const char *left_fmt = narrow ? "%s" : "%s left";
-  char t[16];
+  static char t[16];
   buf[0] = '\0';
   if (p->flags & PF_STALE) {
     fmt_clock(t, sizeof(t), p->updated);
@@ -94,9 +109,29 @@ static void status_detail(const Printer *p, char *buf, size_t size, bool narrow)
 
 // ---- rows ----------------------------------------------------------------
 
-static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
+// The part of a row to draw on. On round screens rows follow the edge of the
+// display, so they narrow as they scroll away from the middle.
+static GRect row_rect(GRect b, int row, int pad_y) {
+  int inset = 6;
+#if defined(PBL_ROUND)
+  // Cards have rounded corners, so they may reach a little past the straight chord.
+  const int corner = 7;
+  int screen = layer_get_bounds(window_get_root_layer(s_window)).size.w;
+  int top = ROUND_BAND + scroll_layer_get_content_offset(menu_layer_get_scroll_layer(s_menu)).y +
+            row * CARD_ROW_H + pad_y;
+  int half = round_half_width(screen, top + corner, top + b.size.h - 2 * pad_y - corner);
+  inset = b.size.w / 2 - half + 4;
+  if (inset < 12) {
+    inset = 12;
+  } else if (inset > b.size.w / 2 - 60) {
+    inset = b.size.w / 2 - 60;
+  }
+#endif
+  return GRect(inset, pad_y, b.size.w - 2 * inset, b.size.h - 2 * pad_y);
+}
+
+static void draw_card(GContext *ctx, GRect card, const Printer *p, bool hl) {
   const Theme *th = theme();
-  GRect card = GRect(6, 3, b.size.w - 12, b.size.h - 6);
   graphics_context_set_fill_color(ctx, hl ? th->card_hl : th->card);
   graphics_fill_rect(ctx, card, 10, GCornersAll);
   GColor outline = hl ? th->focus : th->border;
@@ -115,7 +150,7 @@ static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
   }
   int x = card.origin.x, y = card.origin.y, w = card.size.w;
   // 144px-wide watches get a smaller chip so names have room.
-  bool narrow = b.size.w < 180;
+  bool narrow = w < 168;
   int chip = narrow ? 16 : 22;
   draw_chip(ctx, GRect(x + (narrow ? 6 : 8), y + (narrow ? 6 : 8), chip, chip), p->kind, hl);
 
@@ -125,7 +160,7 @@ static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
   bool has_progress = printer_shows_progress(p) && p->progress >= 0;
   int pct_w = 0;
   if (has_progress && p->state != PS_COMPLETE) {
-    char pct[8];
+    static char pct[8];
     snprintf(pct, sizeof(pct), "%s%d%%", (p->flags & PF_ESTIMATED) ? "~" : "", p->progress / 10);
     pct_w = text_width(pct, pct_font) + 4;
     graphics_context_set_text_color(ctx, accent);
@@ -137,12 +172,12 @@ static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
   draw_text_fit(ctx, p->name, bold18, GRect(tx, y + 1, tw - pct_w, 24), GTextAlignmentLeft, text);
 
   // "Printing · 1h 20m left"
-  char detail[MSG_LEN];
+  static char detail[MSG_LEN];
   status_detail(p, detail, sizeof(detail), narrow);
   int cx = draw_text_run(ctx, state_label(p->state), fonts_get_system_font(FONT_KEY_GOTHIC_14_BOLD), accent,
                          tx, y + 21, tw);
   if (detail[0]) {
-    char run[MSG_LEN + 4];
+    static char run[MSG_LEN + 4];
     snprintf(run, sizeof(run), " · %s", detail);
     draw_text_run(ctx, run, fonts_get_system_font(FONT_KEY_GOTHIC_14), muted, cx, y + 21, tx + tw - cx);
   }
@@ -153,9 +188,9 @@ static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
              p->state == PS_COMPLETE ? 1000 : p->progress, accent, hl ? th->track_hl : th->track);
     return;
   }
-  char line[MSG_LEN + 8];
+  static char line[MSG_LEN + 8];
   if (p->state == PS_IDLE) {
-    char n[16], bed[16];
+    static char n[16], bed[16];
     fmt_temp(n, sizeof(n), p->nozzle, p->nozzle_target, false);
     fmt_temp(bed, sizeof(bed), p->bed, p->bed_target, false);
     snprintf(line, sizeof(line), "Nozzle %s  ·  Bed %s", n, bed);
@@ -166,9 +201,8 @@ static void draw_card(GContext *ctx, GRect b, const Printer *p, bool hl) {
                 GTextAlignmentLeft, muted);
 }
 
-static void draw_footer(GContext *ctx, GRect b, bool hl) {
+static void draw_footer(GContext *ctx, GRect pill, bool hl) {
   const Theme *th = theme();
-  GRect pill = GRect(6, 4, b.size.w - 12, b.size.h - 8);
   graphics_context_set_fill_color(ctx, hl ? th->card_hl : th->bg);
   graphics_fill_rect(ctx, pill, pill.size.h / 2, GCornersAll);
   if (hl) {
@@ -181,7 +215,7 @@ static void draw_footer(GContext *ctx, GRect b, bool hl) {
   int mid = pill.origin.y + pill.size.h / 2;
   draw_icon(ctx, ICON_REFRESH, GPoint(pill.origin.x + 12, mid - ICON_SIZE / 2), text);
 
-  char when[24];
+  static char when[24];
   if (app_is_syncing()) {
     snprintf(when, sizeof(when), "updating…");
   } else if (app_last_sync()) {
@@ -210,19 +244,76 @@ static void draw_row(GContext *ctx, const Layer *cell, MenuIndex *index, void *c
   GRect b = layer_get_bounds(cell);
   bool hl = menu_cell_layer_is_highlighted(cell);
   if (index->row < model_count()) {
-    draw_card(ctx, b, model_get(index->row), hl);
+    draw_card(ctx, row_rect(b, index->row, 3), model_get(index->row), hl);
   } else {
-    draw_footer(ctx, b, hl);
+    draw_footer(ctx, row_rect(b, index->row, 4), hl);
   }
 }
 
-static void select_click(MenuLayer *menu, MenuIndex *index, void *context) {
+static void open_row(int row) {
   app_note_user_activity();
-  if (index->row < model_count()) {
-    detail_window_push(index->row);
+  if (row < model_count()) {
+    detail_window_push(row);
   } else {
     comm_request_refresh();
   }
+}
+
+#if defined(OWN_TAPS)
+static uint64_t now_ms(void) {
+  time_t s;
+  uint16_t ms = time_ms(&s, NULL);
+  return (uint64_t)s * 1000 + ms;
+}
+
+static int row_at(int y) {
+  int content_y = y - ROUND_BAND - scroll_layer_get_content_offset(menu_layer_get_scroll_layer(s_menu)).y;
+  int row = content_y < 0 ? -1 : content_y / CARD_ROW_H;
+  return row <= model_count() ? row : -1;  // the last one is the Refresh row
+}
+
+static void touch_handler(const TouchEvent *event, void *context) {
+  int moved = abs(event->x - s_touch_start.x) + abs(event->y - s_touch_start.y);
+  switch (event->type) {
+    case TouchEvent_Touchdown:
+      s_touch_start = GPoint(event->x, event->y);
+      s_touch_at = now_ms();
+      s_maybe_tap = !event->non_navigational && model_count() > 0;
+      break;
+    case TouchEvent_PositionUpdate:
+      s_maybe_tap = s_maybe_tap && moved <= TAP_MAX_MOVE;
+      break;
+    case TouchEvent_Liftoff: {
+      int height = layer_get_bounds(menu_layer_get_layer(s_menu)).size.h;
+      bool on_list = event->y >= ROUND_BAND && event->y < ROUND_BAND + height;
+      int row = row_at(event->y);
+      if (s_maybe_tap && moved <= TAP_MAX_MOVE && on_list && row >= 0 && now_ms() - s_touch_at <= TAP_MAX_MS) {
+        menu_layer_set_selected_index(s_menu, MenuIndex(0, row), MenuRowAlignCenter, false);
+        open_row(row);
+      }
+      s_maybe_tap = false;
+      break;
+    }
+  }
+}
+
+static void window_appear(Window *window) {
+  s_maybe_tap = false;
+  touch_service_subscribe(touch_handler, NULL);
+}
+
+static void window_disappear(Window *window) {
+  touch_service_unsubscribe();
+}
+#endif
+
+static void select_click(MenuLayer *menu, MenuIndex *index, void *context) {
+#if defined(OWN_TAPS)
+  if (s_maybe_tap) {
+    return;  // the system's version of a tap that touch_handler is about to handle
+  }
+#endif
+  open_row(index->row);
 }
 
 static void select_long_click(MenuLayer *menu, MenuIndex *index, void *context) {
@@ -237,11 +328,28 @@ static void selection_changed(MenuLayer *menu, MenuIndex new_index, MenuIndex ol
 // ---- header and empty state ----------------------------------------------
 
 static void header_update(Layer *layer, GContext *ctx) {
-  char title[24];
+  static char title[24];
   GColor color;
   summary(title, sizeof(title), &color);
+#if defined(PBL_ROUND)
+  GRect b = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, theme()->bg);
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  draw_text_fit(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD), GRect(b.size.w / 2 - 62, 12, 124, 24),
+                GTextAlignmentCenter, color);
+#else
   ui_draw_header(ctx, layer_get_bounds(layer), title, color, -1, theme()->bg, true);
+#endif
 }
+
+#if defined(PBL_ROUND)
+static void clock_update(Layer *layer, GContext *ctx) {
+  GRect b = layer_get_bounds(layer);
+  graphics_context_set_fill_color(ctx, theme()->bg);
+  graphics_fill_rect(ctx, b, 0, GCornerNone);
+  ui_draw_round_clock(ctx, b.size.w / 2, 4);
+}
+#endif
 
 static void empty_update(Layer *layer, GContext *ctx) {
   const Theme *th = theme();
@@ -261,15 +369,17 @@ static void empty_update(Layer *layer, GContext *ctx) {
     body = "Open the Pebble app on your phone, find PrintPulse and tap Settings to add one.";
   }
   bool compact = b.size.h < 170;
-  int art_y = compact ? 34 : 46;
+  int art_y = PBL_IF_ROUND_ELSE(64, compact ? 30 : 46);
+  int side = PBL_IF_ROUND_ELSE(34, 10);
   draw_printer_art(ctx, GPoint(b.size.w / 2, art_y), th->muted, theme_state_color(PS_PRINTING, false));
 
-  int y = art_y + 34;
+  int y = art_y + (compact ? 26 : 34);
+  int body_y = y + (compact ? 25 : 28);
   draw_text_fit(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD), GRect(8, y, b.size.w - 16, 30),
                 GTextAlignmentCenter, th->text);
   graphics_context_set_text_color(ctx, th->muted);
   graphics_draw_text(ctx, body, fonts_get_system_font(compact ? FONT_KEY_GOTHIC_14 : FONT_KEY_GOTHIC_18),
-                     GRect(10, y + 28, b.size.w - 20, b.size.h - y - 28), GTextOverflowModeWordWrap,
+                     GRect(side, body_y, b.size.w - 2 * side, b.size.h - body_y), GTextOverflowModeWordWrap,
                      GTextAlignmentCenter, NULL);
 }
 
@@ -279,10 +389,12 @@ static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect b = layer_get_bounds(root);
 
-  s_header = layer_create(GRect(0, 0, b.size.w, HEADER_HEIGHT));
+  int header_h = PBL_IF_ROUND_ELSE(ROUND_BAND, HEADER_HEIGHT);
+  s_header = layer_create(GRect(0, 0, b.size.w, header_h));
   layer_set_update_proc(s_header, header_update);
 
-  GRect body = GRect(0, HEADER_HEIGHT, b.size.w, b.size.h - HEADER_HEIGHT);
+  // Round: equal bands top and bottom keep the selected card in the exact middle.
+  GRect body = GRect(0, header_h, b.size.w, b.size.h - header_h - PBL_IF_ROUND_ELSE(ROUND_BAND, 0));
   s_menu = menu_layer_create(body);
   menu_layer_set_callbacks(s_menu, NULL, (MenuLayerCallbacks){
     .get_num_rows = get_num_rows,
@@ -294,12 +406,17 @@ static void window_load(Window *window) {
   });
   menu_layer_set_click_config_onto_window(s_menu, window);
 
-  s_empty = layer_create(body);
+  s_empty = layer_create(PBL_IF_ROUND_ELSE(b, body));
   layer_set_update_proc(s_empty, empty_update);
 
   layer_add_child(root, menu_layer_get_layer(s_menu));
-  layer_add_child(root, s_empty);
   layer_add_child(root, s_header);
+#if defined(PBL_ROUND)
+  s_clock = layer_create(GRect(0, b.size.h - ROUND_BAND, b.size.w, ROUND_BAND));
+  layer_set_update_proc(s_clock, clock_update);
+  layer_add_child(root, s_clock);
+#endif
+  layer_add_child(root, s_empty);
   list_window_apply_theme();
   list_window_refresh();
 }
@@ -308,6 +425,10 @@ static void window_unload(Window *window) {
   menu_layer_destroy(s_menu);
   layer_destroy(s_empty);
   layer_destroy(s_header);
+#if defined(PBL_ROUND)
+  layer_destroy(s_clock);
+  s_clock = NULL;
+#endif
   s_menu = NULL;
   s_empty = NULL;
   s_header = NULL;
@@ -318,6 +439,10 @@ void list_window_push(void) {
     s_window = window_create();
     window_set_window_handlers(s_window, (WindowHandlers){
       .load = window_load,
+#if defined(OWN_TAPS)
+      .appear = window_appear,
+      .disappear = window_disappear,
+#endif
       .unload = window_unload,
     });
   }
@@ -345,6 +470,9 @@ void list_window_refresh(void) {
   menu_layer_reload_data(s_menu);
   layer_mark_dirty(s_empty);
   layer_mark_dirty(s_header);
+#if defined(PBL_ROUND)
+  layer_mark_dirty(s_clock);
+#endif
 }
 
 void list_window_select(int index) {

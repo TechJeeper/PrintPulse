@@ -1,6 +1,8 @@
-// XMLHttpRequest wrapper: timeouts, JSON, and HTTP digest auth (PrusaLink).
+// HTTP helper: timeouts, JSON, and HTTP digest auth (PrusaLink). Uses
+// XMLHttpRequest in the app and fetch in the widget plugin, which has no XHR.
 
 var md5 = require('./md5');
+var m = require('./model');
 
 var DEFAULT_TIMEOUT = 8000;
 var challenges = {};  // origin -> last digest challenge
@@ -14,20 +16,20 @@ function pathOf(url) {
   return url.replace(/^[a-z]+:\/\/[^\/]+/i, '') || '/';
 }
 
-function wrap(xhr) {
+function reply(status, text, getHeader) {
   return {
-    status: xhr.status,
-    text: xhr.responseText || '',
+    status: status,
+    text: text || '',
     header: function (name) {
       try {
-        return xhr.getResponseHeader(name);
+        return getHeader(name);
       } catch (e) {
         return null;
       }
     },
     json: function () {
       try {
-        return JSON.parse(xhr.responseText);
+        return JSON.parse(text);
       } catch (e) {
         return null;
       }
@@ -35,7 +37,43 @@ function wrap(xhr) {
   };
 }
 
+function bodyText(body) {
+  if (body === undefined || body === null) return null;
+  return typeof body === 'string' ? body : JSON.stringify(body);
+}
+
+function sendWithFetch(opts, authorization, cb) {
+  var finished = false;
+  var timer = m.after(opts.timeout || DEFAULT_TIMEOUT, function () {
+    finish(new Error('Timed out'));
+  });
+  function finish(err, res) {
+    if (finished) return;
+    finished = true;
+    timer.cancel();
+    cb(err, res);
+  }
+
+  var headers = {};
+  for (var name in opts.headers || {}) {
+    if (opts.headers[name] !== undefined && opts.headers[name] !== '') headers[name] = opts.headers[name];
+  }
+  if (authorization) headers.Authorization = authorization;
+  var options = { method: opts.method || 'GET', headers: headers };
+  var body = bodyText(opts.body);
+  if (body !== null) options.body = body;
+
+  fetch(opts.url, options).then(function (res) {
+    return res.text().then(function (text) {
+      finish(null, reply(res.status, text, function (header) { return res.headers.get(header); }));
+    });
+  }).catch(function (e) {
+    finish(new Error(e && e.name === 'NotAllowedError' ? 'Allow access in Pebble app' : "Can't connect"));
+  });
+}
+
 function send(opts, authorization, cb) {
+  if (typeof XMLHttpRequest === 'undefined') return sendWithFetch(opts, authorization, cb);
   var xhr = new XMLHttpRequest();
   var finished = false;
   var timer = setTimeout(function () {
@@ -54,7 +92,7 @@ function send(opts, authorization, cb) {
     if (xhr.status === 0) {
       cb(new Error("Can't connect"));
     } else {
-      cb(null, wrap(xhr));
+      cb(null, reply(xhr.status, xhr.responseText, function (name) { return xhr.getResponseHeader(name); }));
     }
   };
 
@@ -71,8 +109,7 @@ function send(opts, authorization, cb) {
       }
     }
     if (authorization) xhr.setRequestHeader('Authorization', authorization);
-    var body = opts.body;
-    xhr.send(body === undefined || body === null ? null : (typeof body === 'string' ? body : JSON.stringify(body)));
+    xhr.send(bodyText(opts.body));
   } catch (e) {
     if (!finished) {
       finished = true;

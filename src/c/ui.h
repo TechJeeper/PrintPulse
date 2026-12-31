@@ -2,6 +2,8 @@
 #include <pebble.h>
 
 #define HEADER_HEIGHT 24
+// Round screens: bands above and below the list, holding the summary and clock.
+#define ROUND_BAND 40
 
 void ui_init(void);
 void ui_deinit(void);
@@ -13,6 +15,9 @@ void ui_toast(const char *text, GColor accent);
 // clock and phone/sync indicators.
 void ui_draw_header(GContext *ctx, GRect rect, const char *title, GColor title_color, int kind, GColor bg,
                     bool show_clock);
+
+// Centred clock with the phone/sync indicators beside it, for round screens.
+void ui_draw_round_clock(GContext *ctx, int center_x, int y);
 
 void list_window_push(void);
 void list_window_refresh(void);

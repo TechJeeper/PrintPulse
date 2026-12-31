@@ -130,6 +130,17 @@ function setupError(message) {
   return e;
 }
 
+// setTimeout that copes with sandboxes that don't have one (plugins aren't
+// promised timers); there the caller simply goes without a deadline.
+function after(ms, fn) {
+  var id = typeof setTimeout === 'function' ? setTimeout(fn, ms) : null;
+  return {
+    cancel: function () {
+      if (id !== null) clearTimeout(id);
+    }
+  };
+}
+
 function describe(p) {
   var label = STATE_LABEL[p.state] || 'Waiting';
   if (p.progress >= 0 && (p.state === STATE.PRINTING || p.state === STATE.PAUSED)) {
@@ -141,6 +152,7 @@ function describe(p) {
 module.exports = {
   KIND: KIND,
   STATE: STATE,
+  STATE_LABEL: STATE_LABEL,
   FLAG: FLAG,
   CMD: CMD,
   ACTION: ACTION,
@@ -160,5 +172,6 @@ module.exports = {
   hash: hash,
   clip: clip,
   setupError: setupError,
+  after: after,
   describe: describe
 };
