@@ -1,5 +1,5 @@
 {
-  "version": "1.1.1",
+  "version": "1.2.0",
   "url": "https://github.com/TechJeeper/PrintPulse/releases/latest",
-  "message": "PrintPulse 1.1.1 is available — clearer store permissions (LAN + Bambu only)"
+  "message": "PrintPulse 1.2.0 is available — Pebble Round 2, cameras, widgets, and a Pebble 2 Duo crash fix"
 }
